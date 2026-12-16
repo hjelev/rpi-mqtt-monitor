@@ -38,6 +38,7 @@ The easiest way to monitor your Raspberry Pi or Linux system health in [Home Ass
 | Uptime (timestamp) | `uptime` | enabled |
 | Uptime (seconds) | `uptime_seconds` | disabled |
 | Network data sent/received | `net_io` | enabled |
+| LAN throughput to other hosts (iperf3, Mbit/s) | `iperf3_targets` | disabled |
 | Swap usage | `swap` | disabled |
 | CPU clock speed | `sys_clock_speed` | disabled |
 | CPU voltage | `voltage` | disabled |
@@ -189,6 +190,8 @@ All options live in `src/config.py`. Key settings:
 | `display_control` | Add display on/off buttons to HA (auto-detects backend: see below) |
 | `display_on_command` / `display_off_command` | Optional custom commands for display control (override auto-detection) |
 | `display_state_command` | Optional custom command that prints `on`/`off` for the Display state sensor (overrides auto-detection) |
+| `iperf3_targets` | Hosts to measure LAN throughput to with iperf3 (see below) |
+| `iperf3_interval` / `iperf3_duration` | Seconds between iperf3 tests (default `3600`) and length of each test (default `5`) |
 | `custom_scripts` | Add buttons to HA that run custom scripts/programs on the host |
 | `sleep_state` | Publish an `awake` / `sleeping` sensor on suspend/resume (service + MQTT only, see below) |
 | `group_messages` | Send all values as a single CSV message (disables discovery) |
@@ -223,6 +226,19 @@ If none of the above fits your setup, set `display_on_command` / `display_off_co
 ### Display state sensor
 
 With `display_control = True`, a **Display** `binary_sensor` (`ON` / `OFF`) is also published to `<prefix>/<host>/display_state`, so Home Assistant automations can check whether the monitor is on. It reads the state from the same backend as the buttons: `xset q` (DPMS "Monitor is On/Off") on X11, `wlr-randr` ("Enabled: yes/no") on wlroots Wayland, `vcgencmd display_power` on a Raspberry Pi, and `ddcutil getvcp d6` (power mode) over DDC/CI. If none of these is available, it falls back to the kernel's DRM connector DPMS state in `/sys/class/drm`. With several monitors, the sensor is `ON` while any of them is on. The state is refreshed every cycle and right after a display on/off button press. To use your own check, set `display_state_command` to a command that prints `on` or `off` (or `1`/`0`).
+
+### LAN throughput (iperf3)
+
+To keep an eye on network speed between your machines, rpi-mqtt-monitor can run an [iperf3](https://iperf.fr/) test from the monitored host to one or more targets and publish the result as a **LAN Throughput** sensor in Mbit/s per target. On each target (for example your Home Assistant host), install iperf3 and run it as a server: `sudo apt install iperf3`, then `iperf3 -s` (on Debian/Ubuntu the package offers to start it as a service). On the monitored host, install `iperf3` (the installer can do this for you) and list the targets in `config.py`:
+
+```python
+iperf3_targets = [
+    {'name': 'HA', 'host': '192.168.1.10'},
+    {'name': 'NAS', 'host': '192.168.1.20', 'reverse': True},  # target -> this host
+]
+```
+
+By default the test measures upload (this host → target); `'reverse': True` measures the other direction, and `'port'` sets a non-default server port. A test sends as much data as the link allows for `iperf3_duration` seconds, so it runs only every `iperf3_interval` seconds (default one hour); the last result is republished in between and kept in `~/.cache/rpi-mqtt-monitor/iperf3.json`, so cron mode does not test on every run either. An iperf3 server handles one test at a time; if it is busy with another host the test is retried a few times. A failed test makes the sensor unavailable until the next one.
 
 ## Home Assistant Integration
 
