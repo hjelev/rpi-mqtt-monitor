@@ -116,8 +116,17 @@
   so Home Assistant can show them in GB or TB and use them in automations.
 - The `-d` display shows free/total next to each disk bar. Off by default.
 
+#### Logged-in users and session control
+- New `user_sessions` option adds a **Logged-in Users** sensor: the number of user
+  sessions, with each session (user, desktop / remote / console, remote host, tty,
+  locked, login time) as attributes. Read from systemd-logind, else from utmp (#249).
+- New `session_control` option adds **Lock Sessions**, **Log Out Remote Sessions**
+  (SSH) and **Log Out All Sessions** buttons. Automations can lock or log out a
+  single session with `lock_session:<id>` / `logout_session:<id>`.
+- Both are off by default.
+
 ### ⚙️ New config keys
-`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`, `suspend_button`, `hibernate_button`, `used_space_details`
+`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`, `suspend_button`, `hibernate_button`, `used_space_details`, `user_sessions`, `session_control`
 
 ## v1.3.3 (2026-06-13)
 

@@ -99,6 +99,18 @@ display_state_command = ''
 # Needs the systemd service (--service), MQTT (not the HA API) and the jeepney package.
 sleep_state = False
 
+# Publish a "Logged-in Users" sensor: the number of user sessions (desktop, SSH,
+# console), with each session (user, kind, remote host, tty, locked, since) as
+# attributes. Read from systemd-logind (loginctl), else from utmp.
+user_sessions = False
+
+# Session control buttons in Home Assistant: Lock Sessions, Log Out Remote Sessions
+# (SSH) and Log Out All Sessions. Automations can also send "lock_session:<id>" or
+# "logout_session:<id>" to the command topic, with an id from the sensor's attributes.
+# Locking, and logging out other users, need root: run the service as root or give
+# its user passwordless sudo for loginctl. Needs the service (--service).
+session_control = False
+
 # Run custom scripts/programs on the host from Home Assistant buttons.
 # Each entry: ["/path/to/script", "mdi:icon", "unique_payload"]
 #   - executed directly (no shell) so it must be an executable file / script

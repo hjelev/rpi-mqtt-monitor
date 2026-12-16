@@ -165,12 +165,25 @@
         <li>The <code>-d</code> display shows free/total next to each disk bar. Off by default.</li>
       </ul>
 
+      <h4>Logged-in users and session control</h4>
+      <ul>
+        <li>New <code>user_sessions</code> option adds a <strong>Logged-in Users</strong> sensor:
+          the number of user sessions, with each session (user, desktop / remote / console, remote
+          host, tty, locked, login time) as attributes. Read from systemd-logind, else from utmp.</li>
+        <li>New <code>session_control</code> option adds <strong>Lock Sessions</strong>,
+          <strong>Log Out Remote Sessions</strong> (SSH) and <strong>Log Out All Sessions</strong>
+          buttons. Automations can lock or log out a single session with
+          <code>lock_session:&lt;id&gt;</code> / <code>logout_session:&lt;id&gt;</code>.</li>
+        <li>Both are off by default.</li>
+      </ul>
+
       <h3>⚙️ New config keys</h3>
       <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
         <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code>,
         <code>display_state_command</code>, <code>iperf3_targets</code>,
         <code>iperf3_interval</code>, <code>iperf3_duration</code>, <code>suspend_button</code>,
-        <code>hibernate_button</code>, <code>used_space_details</code></p>
+        <code>hibernate_button</code>, <code>used_space_details</code>,
+        <code>user_sessions</code>, <code>session_control</code></p>
 
       <h2>v1.3.3 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-13)</span></h2>
 
