@@ -177,6 +177,19 @@
         <li>Both are off by default.</li>
       </ul>
 
+      <h4>RFID reader (MFRC522 / RC522)</h4>
+      <ul>
+        <li>New <code>mfrc522</code> type for <code>ext_sensors</code> forwards RFID tags scanned on
+          an attached RC522 module to Home Assistant. Each scan is published as an MQTT
+          <strong>tag scanner</strong>, so it shows up under <em>Settings → Tags</em> and triggers
+          <em>Tag scanned</em> automations, plus a <strong>Last RFID Tag</strong> sensor (with a
+          <code>scanned_at</code> attribute).</li>
+        <li>Talks to the reader over SPI with <code>spidev</code> only (no RPi.GPIO, works on the
+          Pi 5). Reads 4, 7 and 10 byte UIDs (MIFARE Classic, Ultralight, NTAG). A tag left on the
+          reader counts as one scan.</li>
+        <li>Live scans need the systemd service and MQTT.</li>
+      </ul>
+
       <h3>⚙️ New config keys</h3>
       <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
         <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code>,
