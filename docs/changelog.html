@@ -153,12 +153,24 @@
           wake it from Home Assistant.</li>
       </ul>
 
+      <h4>Disk free space and size in GiB</h4>
+      <ul>
+        <li>New <code>used_space_details</code> option publishes <strong>free space</strong> and
+          <strong>total size</strong> (GiB) for every monitored disk, next to the used % sensor:
+          <code>disk_free</code> / <code>disk_total</code> for <code>used_space_path</code>, and
+          <code>disk_free_&lt;name&gt;</code> / <code>disk_total_&lt;name&gt;</code> for each
+          <code>used_space_paths</code> entry.</li>
+        <li>Values match <code>df</code>'s Avail and Size columns. They use the <code>data_size</code>
+          device class, so Home Assistant can show them in GB or TB and use them in automations.</li>
+        <li>The <code>-d</code> display shows free/total next to each disk bar. Off by default.</li>
+      </ul>
+
       <h3>⚙️ New config keys</h3>
       <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
         <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code>,
         <code>display_state_command</code>, <code>iperf3_targets</code>,
         <code>iperf3_interval</code>, <code>iperf3_duration</code>, <code>suspend_button</code>,
-        <code>hibernate_button</code></p>
+        <code>hibernate_button</code>, <code>used_space_details</code></p>
 
       <h2>v1.3.3 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-13)</span></h2>
 

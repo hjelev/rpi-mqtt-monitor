@@ -107,8 +107,17 @@
 - Pair them with `sleep_state` and Wake on LAN to put a machine to sleep and wake it
   from Home Assistant.
 
+#### Disk free space and size in GiB
+- New `used_space_details` option publishes **free space** and **total size** (GiB) for
+  every monitored disk, next to the used % sensor: `disk_free` / `disk_total` for
+  `used_space_path`, and `disk_free_<name>` / `disk_total_<name>` for each
+  `used_space_paths` entry (#245).
+- Values match `df`'s Avail and Size columns. They use the `data_size` device class,
+  so Home Assistant can show them in GB or TB and use them in automations.
+- The `-d` display shows free/total next to each disk bar. Off by default.
+
 ### ⚙️ New config keys
-`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`, `suspend_button`, `hibernate_button`
+`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`, `suspend_button`, `hibernate_button`, `used_space_details`
 
 ## v1.3.3 (2026-06-13)
 
