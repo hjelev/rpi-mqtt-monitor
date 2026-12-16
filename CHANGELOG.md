@@ -1,6 +1,98 @@
 # Changelog
 
-## v1.4.0
+## v1.5.0 (2026-12-16)
+
+A big feature release for desktops, home labs and tinkerers: **sleep/wake awareness**,
+**suspend & hibernate**, **APC UPS monitoring**, **LAN throughput tests**, **logged-in user
+sessions**, richer **disk space** sensors and an **RFID reader** for Home Assistant tags.
+Every new feature is opt-in, so existing installs keep working unchanged.
+
+### ✨ New Features
+
+#### Sleep / wake state sensor
+- New `sleep_state` option adds a **Sleep State** sensor (`awake` / `sleeping`) that
+  updates the moment the machine suspends or hibernates, and again on resume —
+  handy for desktops/laptops that sleep daily.
+- The service listens to **systemd-logind over D-Bus** (`PrepareForSleep`) and holds a
+  short "delay" inhibitor lock, so `sleeping` is published (and `status` set to
+  disconnected) before the system actually sleeps — no waiting for the MQTT keepalive.
+- On resume it reconnects straight away, publishes `awake` and sends a fresh set of
+  readings instead of waiting for the next `service_sleep_time` cycle.
+- Uses the pure-Python `jeepney` package (added to `requirements.txt`). Requires the
+  service (`--service`) and MQTT mode; enable it from `install.sh` or `--config`.
+
+#### Display state sensor
+- With `display_control` enabled, a new **Display** `binary_sensor` (`ON` / `OFF`)
+  reports whether the monitor is on, for use in Home Assistant automations (#100).
+- The state is read with the same backend as the on/off buttons (`xset q`, `wlr-randr`,
+  `vcgencmd display_power`, `ddcutil getvcp d6`), with the kernel DRM connector DPMS
+  state as a fallback. It is republished right after a display button press.
+- New optional `display_state_command` lets you use your own check (prints `on`/`off`).
+
+#### LAN throughput sensor (iperf3)
+- New `iperf3_targets` option runs an **iperf3** test from the monitored host to each
+  listed target (e.g. the Home Assistant host running `iperf3 -s`) and publishes a
+  **LAN Throughput** sensor in Mbit/s per target (#270).
+- Tests run every `iperf3_interval` seconds (default 1 hour) for `iperf3_duration`
+  seconds; results are cached on disk in between, so cron mode does not test every run.
+- Optional per-target `reverse` (measure download) and `port`. A busy server is retried.
+- The installer can install `iperf3` and add a target.
+
+#### Suspend and hibernate buttons
+- New `suspend_button` and `hibernate_button` options add **System Suspend** and
+  **System Hibernate** buttons in Home Assistant, next to Restart and Shutdown (#250).
+- They run `systemctl suspend` / `systemctl hibernate`, ignoring desktop "block"
+  inhibitors like the restart and shutdown buttons. Both are off by default.
+- Pair them with `sleep_state` and Wake on LAN to put a machine to sleep and wake it
+  from Home Assistant.
+
+#### Disk free space and size in GiB
+- New `used_space_details` option publishes **free space** and **total size** (GiB) for
+  every monitored disk, next to the used % sensor: `disk_free` / `disk_total` for
+  `used_space_path`, and `disk_free_<name>` / `disk_total_<name>` for each
+  `used_space_paths` entry (#245).
+- Values match `df`'s Avail and Size columns. They use the `data_size` device class,
+  so Home Assistant can show them in GB or TB and use them in automations.
+- The `-d` display shows free/total next to each disk bar. Off by default.
+
+#### Logged-in users and session control
+- New `user_sessions` option adds a **Logged-in Users** sensor: the number of user
+  sessions, with each session (user, desktop / remote / console, remote host, tty,
+  locked, login time) as attributes. Read from systemd-logind, else from utmp (#249).
+- New `session_control` option adds **Lock Sessions**, **Log Out Remote Sessions**
+  (SSH) and **Log Out All Sessions** buttons. Automations can lock or log out a
+  single session with `lock_session:<id>` / `logout_session:<id>`.
+- Both are off by default.
+
+#### RFID reader (MFRC522 / RC522)
+- New `mfrc522` type for `ext_sensors` forwards RFID tags scanned on an attached
+  RC522 module to Home Assistant (#268). Each scan is published as an MQTT
+  **tag scanner**, so it shows up under *Settings → Tags* and triggers
+  *Tag scanned* automations, plus a **Last RFID Tag** sensor (with a `scanned_at`
+  attribute).
+- Talks to the reader over SPI with `spidev` only (no RPi.GPIO, works on the Pi 5).
+  Reads 4, 7 and 10 byte UIDs (MIFARE Classic, Ultralight, NTAG). A tag left on
+  the reader counts as one scan.
+- Live scans need the systemd service and MQTT.
+
+#### APC UPS monitoring
+- New `ups_status`, `ups_bcharge` and `ups_timeleft` options read your UPS through
+  **apcupsd** (`apcaccess status`) and publish **UPS Status** (e.g. `ONLINE`, `ONBATT`),
+  **UPS Battery Charge** (%) and **UPS Runtime Remaining** (min) (#267).
+- When apcupsd can't be reached, or reports `COMMLOST`, charge and runtime are published
+  as unavailable instead of `0`, so low-battery automations don't fire on stale data.
+- Requires `apcupsd` to be installed and talking to the UPS. All three are off by default.
+
+### 🐛 Bug Fixes
+- **Swap sensor** no longer crashes or prints shell errors when `swap` output is empty or
+  the command fails; it now reports no value / `0` like the other sensors (#273).
+
+### ⚙️ New config keys
+`sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`,
+`iperf3_duration`, `suspend_button`, `hibernate_button`, `used_space_details`,
+`user_sessions`, `session_control`, `ups_status`, `ups_bcharge`, `ups_timeleft`
+
+## v1.4.0 (2026-06-14)
 
 ### ✨ New Features
 
@@ -70,74 +162,9 @@
   or retained MQTT messages can't trigger anything.
 - Requires the service to be running (`--service`).
 
-#### Sleep / wake state sensor
-- New `sleep_state` option adds a **Sleep State** sensor (`awake` / `sleeping`) that
-  updates the moment the machine suspends or hibernates, and again on resume —
-  handy for desktops/laptops that sleep daily.
-- The service listens to **systemd-logind over D-Bus** (`PrepareForSleep`) and holds a
-  short "delay" inhibitor lock, so `sleeping` is published (and `status` set to
-  disconnected) before the system actually sleeps — no waiting for the MQTT keepalive.
-- On resume it reconnects straight away, publishes `awake` and sends a fresh set of
-  readings instead of waiting for the next `service_sleep_time` cycle.
-- Uses the pure-Python `jeepney` package (added to `requirements.txt`). Requires the
-  service (`--service`) and MQTT mode; enable it from `install.sh` or `--config`.
-
-#### Display state sensor
-- With `display_control` enabled, a new **Display** `binary_sensor` (`ON` / `OFF`)
-  reports whether the monitor is on, for use in Home Assistant automations (#100).
-- The state is read with the same backend as the on/off buttons (`xset q`, `wlr-randr`,
-  `vcgencmd display_power`, `ddcutil getvcp d6`), with the kernel DRM connector DPMS
-  state as a fallback. It is republished right after a display button press.
-- New optional `display_state_command` lets you use your own check (prints `on`/`off`).
-
-#### LAN throughput sensor (iperf3)
-- New `iperf3_targets` option runs an **iperf3** test from the monitored host to each
-  listed target (e.g. the Home Assistant host running `iperf3 -s`) and publishes a
-  **LAN Throughput** sensor in Mbit/s per target (#270).
-- Tests run every `iperf3_interval` seconds (default 1 hour) for `iperf3_duration`
-  seconds; results are cached on disk in between, so cron mode does not test every run.
-- Optional per-target `reverse` (measure download) and `port`. A busy server is retried.
-- The installer can install `iperf3` and add a target.
-
-#### Suspend and hibernate buttons
-- New `suspend_button` and `hibernate_button` options add **System Suspend** and
-  **System Hibernate** buttons in Home Assistant, next to Restart and Shutdown (#250).
-- They run `systemctl suspend` / `systemctl hibernate`, ignoring desktop "block"
-  inhibitors like the restart and shutdown buttons. Both are off by default.
-- Pair them with `sleep_state` and Wake on LAN to put a machine to sleep and wake it
-  from Home Assistant.
-
-#### Disk free space and size in GiB
-- New `used_space_details` option publishes **free space** and **total size** (GiB) for
-  every monitored disk, next to the used % sensor: `disk_free` / `disk_total` for
-  `used_space_path`, and `disk_free_<name>` / `disk_total_<name>` for each
-  `used_space_paths` entry (#245).
-- Values match `df`'s Avail and Size columns. They use the `data_size` device class,
-  so Home Assistant can show them in GB or TB and use them in automations.
-- The `-d` display shows free/total next to each disk bar. Off by default.
-
-#### Logged-in users and session control
-- New `user_sessions` option adds a **Logged-in Users** sensor: the number of user
-  sessions, with each session (user, desktop / remote / console, remote host, tty,
-  locked, login time) as attributes. Read from systemd-logind, else from utmp (#249).
-- New `session_control` option adds **Lock Sessions**, **Log Out Remote Sessions**
-  (SSH) and **Log Out All Sessions** buttons. Automations can lock or log out a
-  single session with `lock_session:<id>` / `logout_session:<id>`.
-- Both are off by default.
-
-#### RFID reader (MFRC522 / RC522)
-- New `mfrc522` type for `ext_sensors` forwards RFID tags scanned on an attached
-  RC522 module to Home Assistant (#268). Each scan is published as an MQTT
-  **tag scanner**, so it shows up under *Settings → Tags* and triggers
-  *Tag scanned* automations, plus a **Last RFID Tag** sensor (with a `scanned_at`
-  attribute).
-- Talks to the reader over SPI with `spidev` only (no RPi.GPIO, works on the Pi 5).
-  Reads 4, 7 and 10 byte UIDs (MIFARE Classic, Ultralight, NTAG). A tag left on
-  the reader counts as one scan.
-- Live scans need the systemd service and MQTT.
-
 ### ⚙️ New config keys
-`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`, `suspend_button`, `hibernate_button`, `used_space_details`, `user_sessions`, `session_control`
+`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`,
+`custom_scripts`, `custom_script_timeout`
 
 ## v1.3.3 (2026-06-13)
 
