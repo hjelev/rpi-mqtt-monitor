@@ -132,6 +132,20 @@ ups_timeleft = False
 #     {'name': 'Home', 'path': '/home'},
 #     {'name': 'Data', 'path': '/mnt/data'},
 # ]
+
+# LAN throughput tests with iperf3 (sensor in Mbit/s per target). Needs iperf3 on this
+# host and an iperf3 server on each target (e.g. `sudo apt install iperf3`, then run
+# `iperf3 -s` as a service there, such as on your Home Assistant host).
+# Each entry: {'name': 'HA', 'host': '192.168.1.10'}; optional 'port' (default 5201)
+# and 'reverse': True to measure target -> this host (download) instead of upload.
+# Uncomment and edit to enable.
+# iperf3_targets = [
+#     {'name': 'HA', 'host': '192.168.1.10'},
+# ]
+# Seconds between iperf3 tests (results are reused in between) and length of each test.
+iperf3_interval = 3600
+iperf3_duration = 5
+
 voltage = False
 sys_clock_speed = False
 swap = False

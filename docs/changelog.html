@@ -130,10 +130,23 @@
         <li>New optional <code>display_state_command</code> for a custom check.</li>
       </ul>
 
+      <h4>LAN throughput sensor (iperf3)</h4>
+      <ul>
+        <li>New <code>iperf3_targets</code> option runs an <strong>iperf3</strong> test from the
+          monitored host to each listed target (e.g. the Home Assistant host running
+          <code>iperf3 -s</code>) and publishes a <strong>LAN Throughput</strong> sensor in Mbit/s
+          per target.</li>
+        <li>Tests run every <code>iperf3_interval</code> seconds (default 1 hour) for
+          <code>iperf3_duration</code> seconds, with results cached on disk in between.</li>
+        <li>Optional per-target <code>reverse</code> (measure download) and <code>port</code>. The
+          installer can install <code>iperf3</code> and add a target.</li>
+      </ul>
+
       <h3>⚙️ New config keys</h3>
       <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
         <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code>,
-        <code>display_state_command</code></p>
+        <code>display_state_command</code>, <code>iperf3_targets</code>,
+        <code>iperf3_interval</code>, <code>iperf3_duration</code></p>
 
       <h2>v1.3.3 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-13)</span></h2>
 

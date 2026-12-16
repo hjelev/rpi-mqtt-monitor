@@ -63,6 +63,8 @@
           <tr><td><code>display_control</code></td><td>Add display on/off buttons to HA (auto-detects backend: see below)</td></tr>
           <tr><td><code>display_on_command</code> / <code>display_off_command</code></td><td>Optional custom commands for display control (override auto-detection)</td></tr>
           <tr><td><code>display_state_command</code></td><td>Optional custom command that prints <code>on</code>/<code>off</code> for the Display state sensor (overrides auto-detection)</td></tr>
+          <tr><td><code>iperf3_targets</code></td><td>Hosts to measure LAN throughput to with iperf3 (see below)</td></tr>
+          <tr><td><code>iperf3_interval</code> / <code>iperf3_duration</code></td><td>Seconds between iperf3 tests (default <code>3600</code>) and length of each test (default <code>5</code>)</td></tr>
           <tr><td><code>custom_scripts</code></td><td>Add buttons to HA that run custom scripts/programs on the host</td></tr>
           <tr><td><code>sleep_state</code></td><td>Publish an <code>awake</code> / <code>sleeping</code> sensor on suspend/resume (service + MQTT only)</td></tr>
           <tr><td><code>group_messages</code></td><td>Send all values as a single CSV message (disables discovery)</td></tr>
@@ -126,6 +128,24 @@ ddcutil detect                 # confirm your monitor(s) are listed</code></pre>
         every cycle and right after a display on/off button press. Set
         <code>display_state_command</code> to a command printing <code>on</code> or <code>off</code>
         to use your own check.</p>
+
+      <h2>LAN throughput (iperf3)</h2>
+      <p>List hosts in <code>iperf3_targets</code> to run an iperf3 test from the monitored host to
+        each of them and publish a <strong>LAN Throughput</strong> sensor in Mbit/s per target. Each
+        target needs an iperf3 server (<code>sudo apt install iperf3</code>, then
+        <code>iperf3 -s</code>, for example on your Home Assistant host); the monitored host needs
+        <code>iperf3</code> too, which the installer can install.</p>
+      <pre><code>iperf3_targets = [
+    {'name': 'HA', 'host': '192.168.1.10'},
+    {'name': 'NAS', 'host': '192.168.1.20', 'reverse': True},  # target -&gt; this host
+]</code></pre>
+      <p>The test measures upload by default; <code>'reverse': True</code> measures the other
+        direction and <code>'port'</code> sets a non-default server port. Tests run every
+        <code>iperf3_interval</code> seconds (default one hour) for <code>iperf3_duration</code>
+        seconds each; the last result is republished in between and cached in
+        <code>~/.cache/rpi-mqtt-monitor/iperf3.json</code>, so cron mode does not test on every run.
+        A busy server is retried a few times; a failed test makes the sensor unavailable until the
+        next one.</p>
     </main>
   </div>
 

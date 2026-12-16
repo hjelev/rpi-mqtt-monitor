@@ -10,6 +10,7 @@ import socket
 import paho.mqtt.client as paho
 import json
 import math
+import random
 import os
 import sys
 import shutil
@@ -217,6 +218,87 @@ def check_apcups():
 
     except Exception:
         return None
+
+
+def _iperf3_cache_path():
+    return os.path.join(os.path.expanduser("~"), ".cache", "rpi-mqtt-monitor", "iperf3.json")
+
+
+def run_iperf3_test(host, port=None, duration=5, reverse=False):
+    """Run one iperf3 TCP test against `host` (needs `iperf3 -s` there) and return the
+    throughput in Mbit/s as measured by the receiving side, or None on failure.
+    reverse=True measures the server -> this host direction (download)."""
+    if not shutil.which("iperf3"):
+        print("iperf3: not installed")
+        return None
+    cmd = ["iperf3", "-c", str(host), "-J", "-t", str(int(duration))]
+    if port:
+        cmd += ["-p", str(int(port))]
+    if reverse:
+        cmd.append("-R")
+    # The iperf3 server runs one test at a time; when several hosts test against it
+    # at once it answers "busy", so retry a few times after a short random wait.
+    for attempt in range(3):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=int(duration) + 30).stdout
+            result = json.loads(out)
+        except (subprocess.TimeoutExpired, ValueError, OSError) as e:
+            print(f"iperf3 {host}: test failed: {e}")
+            return None
+        error = result.get("error")
+        if not error:
+            try:
+                bps = result["end"]["sum_received"]["bits_per_second"]
+            except (KeyError, TypeError):
+                return None
+            return round(bps / 1_000_000, 1)
+        if "busy" in error and attempt < 2:
+            time.sleep(random.uniform(3, 10))
+            continue
+        print(f"iperf3 {host}: {error}")
+        return None
+    return None
+
+
+def _iperf3_label(slug):
+    """The configured name of the iperf3 target with this slug, for display."""
+    for t in getattr(config, "iperf3_targets", None) or []:
+        if _slugify(t.get("name") or t.get("host")) == slug:
+            return str(t.get("name") or t.get("host"))
+    return slug.replace('_', ' ').title()
+
+
+def check_iperf3_throughput():
+    """Return {slug: Mbit/s or None} for each entry in config.iperf3_targets.
+    Tests run at most every iperf3_interval seconds; in between the last results
+    are reused. They are cached on disk so cron mode does not test on every run."""
+    targets = getattr(config, "iperf3_targets", None) or []
+    interval = getattr(config, "iperf3_interval", 3600)
+    duration = getattr(config, "iperf3_duration", 5)
+    slugs = [_slugify(t.get("name") or t.get("host")) for t in targets]
+
+    cache_file = _iperf3_cache_path()
+    try:
+        with open(cache_file) as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    results = cache.get("results", {})
+    if time.time() - cache.get("time", 0) < interval and all(s in results for s in slugs):
+        return {s: results[s] for s in slugs}
+
+    results = {}
+    for slug, target in zip(slugs, targets):
+        results[slug] = run_iperf3_test(target["host"], target.get("port"), duration,
+                                        target.get("reverse", False))
+    try:
+        os.makedirs(os.path.dirname(cache_file), exist_ok=True)
+        with open(cache_file, "w") as f:
+            json.dump({"time": time.time(), "results": results}, f)
+    except OSError as e:
+        print("iperf3: could not write cache:", e)
+    return results
+
 
 def check_service_file_exists():
     service_file_path = "/etc/systemd/system/rpi-mqtt-monitor.service"
@@ -741,6 +823,11 @@ def print_measured_values(monitored_values):
             lines.append(_row(f"{name.replace('_',' ').title()} Disk",
                               f"{_bar(used, warn=70, crit=90)}  {_cpct(used, '%', 70, 90)}"))
 
+    if "iperf3" in monitored_values:
+        for name, mbps in (monitored_values["iperf3"] or {}).items():
+            value = f"{WHITE}{mbps} Mbit/s{R}" if mbps is not None else f"{YELLOW}failed{R}"
+            lines.append(_row(f"LAN {_iperf3_label(name)}", value))
+
     if "drive_temps" in monitored_values:
         for device, temp in (monitored_values["drive_temps"] or {}).items():
             lines.append(_row(f"{device.capitalize()} Temp", _ctemp(f"{temp:.1f}")))
@@ -948,6 +1035,9 @@ def handle_specific_configurations(data, what_config, device):
         data["payload_off"] = "OFF"
     elif what_config == device + "_temp":
         add_common_attributes(data, "hass:thermometer", device + " " + get_translation("temperature"), "°C", "temperature", "measurement")
+    elif what_config == "iperf3_" + device:
+        add_common_attributes(data, "mdi:speedometer", get_translation("lan_throughput") + " " + _iperf3_label(device),
+                              "Mbit/s", "data_rate", "measurement")
     elif what_config == device + "_ssd_health":
         add_common_attributes(data, "mdi:harddisk", device + " SSD Health")
     elif what_config == device + "_ssd_wear":
@@ -1168,6 +1258,13 @@ def publish_to_hass_api(monitored_values):
                     entity_id = f"sensor.{hostname.replace('-','_')}_used_space_{name}"
                     attributes = config_json("used_space_" + name, name, True)
                     send_sensor_data_to_home_assistant(entity_id, used, attributes)
+            elif param == 'iperf3' and isinstance(value, dict):
+                for name, mbps in value.items():
+                    if mbps is None:
+                        continue
+                    entity_id = f"sensor.{hostname.replace('-','_')}_iperf3_{name}"
+                    attributes = config_json("iperf3_" + name, name, True)
+                    send_sensor_data_to_home_assistant(entity_id, mbps, attributes)
             else:
                 entity_id = f"sensor.{hostname.replace('-','_')}_{param}"
                 state = value
@@ -1211,7 +1308,7 @@ def publish_to_mqtt(monitored_values):
 
 
 def _publish_to_mqtt(client, monitored_values):
-    non_standard_values = ['restart_button', 'shutdown_button', 'display_control', 'display_state', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'custom_scripts']
+    non_standard_values = ['restart_button', 'shutdown_button', 'display_control', 'display_state', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'iperf3', 'custom_scripts']
   # Publish standard monitored values
     for key, value in monitored_values.items():
         if key not in non_standard_values and key in config.__dict__ and config.__dict__[key]:
@@ -1260,6 +1357,18 @@ def _publish_to_mqtt(client, monitored_values):
     if "used_space_paths" in monitored_values:
         for name, value in monitored_values["used_space_paths"].items():
             key = "used_space_" + name
+            if config.discovery_messages:
+                client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
+                               config_json(key, name), qos=config.qos)
+            if config.use_availability:
+                client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_availability",
+                               'offline' if value is None else 'online', qos=config.qos)
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}",
+                           value, qos=config.qos, retain=config.retain)
+
+    if "iperf3" in monitored_values:
+        for name, value in monitored_values["iperf3"].items():
+            key = "iperf3_" + name
             if config.discovery_messages:
                 client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
                                config_json(key, name), qos=config.qos)
@@ -1378,6 +1487,7 @@ def bulk_publish_to_mqtt(monitored_values):
     ]]
 
     values.extend(monitored_values.get('used_space_paths', {}).values())
+    values.extend(monitored_values.get('iperf3', {}).values())
 
     ext_sensors = monitored_values.get('ext_sensors', [])
     values.extend(sensor[3] for sensor in ext_sensors)
@@ -1713,6 +1823,8 @@ def collect_monitored_values():
         data_sent, data_received = get_network_data()
         monitored_values["data_sent"] = data_sent
         monitored_values["data_received"] = data_received
+    if getattr(config, "iperf3_targets", None):
+        monitored_values["iperf3"] = check_iperf3_throughput()
     if getattr(config, "ups_status", False) or \
        getattr(config, "ups_bcharge", False) or \
        getattr(config, "ups_timeleft", False):

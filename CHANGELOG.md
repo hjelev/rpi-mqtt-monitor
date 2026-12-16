@@ -90,8 +90,17 @@
   state as a fallback. It is republished right after a display button press.
 - New optional `display_state_command` lets you use your own check (prints `on`/`off`).
 
+#### LAN throughput sensor (iperf3)
+- New `iperf3_targets` option runs an **iperf3** test from the monitored host to each
+  listed target (e.g. the Home Assistant host running `iperf3 -s`) and publishes a
+  **LAN Throughput** sensor in Mbit/s per target (#270).
+- Tests run every `iperf3_interval` seconds (default 1 hour) for `iperf3_duration`
+  seconds; results are cached on disk in between, so cron mode does not test every run.
+- Optional per-target `reverse` (measure download) and `port`. A busy server is retried.
+- The installer can install `iperf3` and add a target.
+
 ### ⚙️ New config keys
-`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`
+`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`
 
 ## v1.3.3 (2026-06-13)
 
