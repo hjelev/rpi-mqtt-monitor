@@ -164,9 +164,23 @@ def check_rpi_power_status():
     except Exception as e:
         return "Error: " + str(e)
 
+
+def _parse_apc_number(raw):
+    """'100.0 Percent' -> 100.0; missing or unparseable -> None."""
+    try:
+        return float(raw.split()[0])
+    except (AttributeError, IndexError, ValueError):
+        return None
+
+
 def check_apcups():
     """
     Read APC UPS information from apcupsd.
+
+    Returns None when apcupsd can't be read (not installed, daemon down,
+    no STATUS line). Missing or stale readings are None rather than 0, so
+    Home Assistant shows them as unavailable instead of 0% / 0 min, which
+    could trigger low-battery automations.
     """
 
     try:
@@ -176,6 +190,8 @@ def check_apcups():
             text=True,
             timeout=5
         )
+        if result.returncode != 0:
+            return None
 
         values = {}
 
@@ -186,10 +202,17 @@ def check_apcups():
             key, value = line.split(":", 1)
             values[key.strip()] = value.strip()
 
+        status = values.get("STATUS")
+        if not status:
+            return None
+
+        # COMMLOST: apcupsd lost contact with the UPS; its last charge and
+        # runtime figures are stale, so don't report them as current.
+        comm_lost = "COMMLOST" in status
         return {
-            "ups_status": values.get("STATUS"),
-            "ups_bcharge": float(values.get("BCHARGE", "0").split()[0]),
-            "ups_timeleft": float(values.get("TIMELEFT", "0").split()[0])
+            "ups_status": status,
+            "ups_bcharge": None if comm_lost else _parse_apc_number(values.get("BCHARGE")),
+            "ups_timeleft": None if comm_lost else _parse_apc_number(values.get("TIMELEFT"))
         }
 
     except Exception:
@@ -1669,17 +1692,12 @@ def collect_monitored_values():
        getattr(config, "ups_bcharge", False) or \
        getattr(config, "ups_timeleft", False):
 
-        ups = check_apcups()
-
-        if ups:
-            if getattr(config, "ups_status", False):
-                monitored_values["ups_status"] = ups["ups_status"]
-
-            if getattr(config, "ups_bcharge", False):
-                monitored_values["ups_bcharge"] = ups["ups_bcharge"]
-
-            if getattr(config, "ups_timeleft", False):
-                monitored_values["ups_timeleft"] = ups["ups_timeleft"]
+        # On failure still publish None for each enabled sensor, so HA marks it
+        # unavailable instead of keeping the last (possibly stale) value.
+        ups = check_apcups() or {}
+        for key in ("ups_status", "ups_bcharge", "ups_timeleft"):
+            if getattr(config, key, False):
+                monitored_values[key] = ups.get(key)
     if (getattr(config, "intel_gpu_render", False) or getattr(config, "intel_gpu_video", False)
             or getattr(config, "intel_gpu_freq", False) or getattr(config, "intel_gpu_power", False)):
         gpu = get_intel_gpu_stats() or {}
