@@ -82,8 +82,16 @@
 - Uses the pure-Python `jeepney` package (added to `requirements.txt`). Requires the
   service (`--service`) and MQTT mode; enable it from `install.sh` or `--config`.
 
+#### Display state sensor
+- With `display_control` enabled, a new **Display** `binary_sensor` (`ON` / `OFF`)
+  reports whether the monitor is on, for use in Home Assistant automations (#100).
+- The state is read with the same backend as the on/off buttons (`xset q`, `wlr-randr`,
+  `vcgencmd display_power`, `ddcutil getvcp d6`), with the kernel DRM connector DPMS
+  state as a fallback. It is republished right after a display button press.
+- New optional `display_state_command` lets you use your own check (prints `on`/`off`).
+
 ### ⚙️ New config keys
-`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`
+`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`
 
 ## v1.3.3 (2026-06-13)
 

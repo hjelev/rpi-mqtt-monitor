@@ -726,6 +726,11 @@ def print_measured_values(monitored_values):
     if "rpi_power_status" in monitored_values:
         lines.append(_row("Power Status", f"{WHITE}{monitored_values['rpi_power_status']}{R}"))
 
+    if "display_state" in monitored_values:
+        v = monitored_values["display_state"]
+        c = BGREEN if v == "ON" else (GRAY if v == "OFF" else YELLOW)
+        lines.append(_row("Display", f"{BOLD}{c}{v or 'unknown'}{R}"))
+
     if "update" in monitored_values:
         v = monitored_values["update"]
         c, label = (YELLOW, f"available  {GRAY}({v}){R}") if v else (BGREEN, "up to date")
@@ -937,6 +942,10 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:monitor", get_translation("monitor_off"))
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
         data["payload_press"] = "display_off"
+    elif what_config == "display_state":
+        add_common_attributes(data, "mdi:monitor", get_translation("display_state"), None, "power")
+        data["payload_on"] = "ON"
+        data["payload_off"] = "OFF"
     elif what_config == device + "_temp":
         add_common_attributes(data, "hass:thermometer", device + " " + get_translation("temperature"), "°C", "temperature", "measurement")
     elif what_config == device + "_ssd_health":
@@ -1202,7 +1211,7 @@ def publish_to_mqtt(monitored_values):
 
 
 def _publish_to_mqtt(client, monitored_values):
-    non_standard_values = ['restart_button', 'shutdown_button', 'display_control', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'custom_scripts']
+    non_standard_values = ['restart_button', 'shutdown_button', 'display_control', 'display_state', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'custom_scripts']
   # Publish standard monitored values
     for key, value in monitored_values.items():
         if key not in non_standard_values and key in config.__dict__ and config.__dict__[key]:
@@ -1228,6 +1237,10 @@ def _publish_to_mqtt(client, monitored_values):
                            config_json('display_on'), qos=config.qos)
             client.publish(config.mqtt_discovery_prefix + "/button/" + config.mqtt_topic_prefix + "/" + hostname + "_display_off/config",
                            config_json('display_off'), qos=config.qos)
+            client.publish(f"{config.mqtt_discovery_prefix}/binary_sensor/{config.mqtt_topic_prefix}/{hostname}_display_state/config",
+                           config_json('display_state'), qos=config.qos)
+        if "display_state" in monitored_values:
+            publish_display_state(client, monitored_values["display_state"])
     if getattr(config, 'custom_scripts', None):
         for script_path, icon, payload in config.custom_scripts:
             key = "custom_script_" + re.sub(r'[^a-zA-Z0-9_-]', '_', payload)
@@ -1345,6 +1358,15 @@ def _publish_to_mqtt(client, monitored_values):
     while len(client._out_messages) > 0:
         time.sleep(0.1)
         client.loop()
+
+
+def publish_display_state(client, state):
+    """Publish the display binary_sensor state ("ON"/"OFF"); None = unknown."""
+    topic = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/display_state"
+    if config.use_availability:
+        client.publish(topic + "_availability", 'offline' if state is None else 'online', qos=config.qos)
+    if state is not None:
+        client.publish(topic, state, qos=config.qos, retain=config.retain)
 
 
 def bulk_publish_to_mqtt(monitored_values):
@@ -1682,6 +1704,9 @@ def collect_monitored_values():
         monitored_values["ssd_health"] = check_all_ssd_health()
     if config.rpi_power_status:
         monitored_values["rpi_power_status"] = check_rpi_power_status()
+    if config.display_control:
+        state = get_display_state()
+        monitored_values["display_state"] = None if state is None else ("ON" if state else "OFF")
     if config.ext_sensors:
         monitored_values["ext_sensors"] = read_ext_sensors()
     if config.net_io:
@@ -1848,6 +1873,108 @@ def _ddcutil_displays():
     return _ddcutil_display_cache
 
 
+def _wayland_env():
+    """Environment for talking to the user's Wayland session (wlr-randr)."""
+    env = os.environ.copy()
+    env.setdefault("WAYLAND_DISPLAY", "wayland-0")
+    if "XDG_RUNTIME_DIR" not in env:
+        # When the service runs as root, getuid() is 0 -> /run/user/0, which is not
+        # the graphical session. Resolve os_user's uid so we point at /run/user/<uid>.
+        uid = os.getuid()
+        if uid == 0 and getattr(config, "os_user", ""):
+            try:
+                import pwd
+                uid = pwd.getpwnam(config.os_user).pw_uid
+            except Exception:
+                pass
+        env["XDG_RUNTIME_DIR"] = "/run/user/{}".format(uid)
+    return env
+
+
+def _use_xset():
+    session = os.environ.get("XDG_SESSION_TYPE", "")
+    return session == "x11" or (session != "wayland" and os.environ.get("DISPLAY") and shutil.which("xset"))
+
+
+def _parse_display_state(text):
+    """Map a custom command's output to True (on) / False (off) / None (unknown)."""
+    word = (text or "").strip().lower()
+    if word in ("on", "1", "true", "yes"):
+        return True
+    if word in ("off", "0", "false", "no", "standby", "suspend"):
+        return False
+    return None
+
+
+def _parse_xset_q(out):
+    """Parse `xset q`: 'Monitor is On' -> True; Off/Standby/Suspend -> False.
+    With DPMS disabled X never blanks the monitor, so report it as on."""
+    m = re.search(r"Monitor is (?:in )?(\w+)", out or "")
+    if m:
+        return m.group(1).lower() == "on"
+    if "DPMS is Disabled" in (out or ""):
+        return True
+    return None
+
+
+def get_display_state():
+    """Return True if any attached display is on, False if all are off, None if
+    it can't be determined. Uses the same backend order as set_display_power()."""
+    def run(cmd, timeout=15, **kw):
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw).stdout
+
+    try:
+        # 1. Explicit user override
+        override = getattr(config, "display_state_command", "")
+        if override:
+            return _parse_display_state(run(override, shell=True))
+
+        # 2a. X11 -> xset q (DPMS "Monitor is On/Off")
+        if _use_xset():
+            if os.getuid() == 0 and getattr(config, "os_user", ""):
+                out = run(["su", "-l", config.os_user, "-c", "xset -display :0 q"])
+            else:
+                out = run(["xset", "-display", os.environ.get("DISPLAY", ":0"), "q"])
+            return _parse_xset_q(out)
+
+        # 2b. wlroots Wayland -> wlr-randr "Enabled: yes/no" per output
+        if shutil.which("wlr-randr"):
+            enabled = re.findall(r"^\s+Enabled:\s*(yes|no)", run(["wlr-randr"], env=_wayland_env()), re.M)
+            return ("yes" in enabled) if enabled else None
+
+        # 2c. Raspberry Pi -> vcgencmd display_power ("display_power=1")
+        if shutil.which("vcgencmd"):
+            m = re.search(r"display_power=(\d)", run(["vcgencmd", "display_power"]))
+            return (m.group(1) == "1") if m else None
+
+        # 2d. ddcutil DDC/CI -> VCP d6 power mode, terse output "VCP D6 SNC x01" (x01 = on)
+        if shutil.which("ddcutil"):
+            states = []
+            for disp in _ddcutil_displays():
+                m = re.search(r"VCP D6 SNC x([0-9a-fA-F]+)",
+                              run(["ddcutil", "--display", str(disp), "getvcp", "d6", "--terse"], timeout=30))
+                if m:
+                    states.append(int(m.group(1), 16) == 1)
+            if states:
+                return any(states)
+    except Exception as e:
+        print("display state: query failed:", e)
+        return None
+
+    # 3. Generic KMS fallback: connector DPMS state in sysfs
+    states = []
+    for conn in glob.glob("/sys/class/drm/card*-*"):
+        try:
+            with open(os.path.join(conn, "status")) as f:
+                if f.read().strip() != "connected":
+                    continue
+            with open(os.path.join(conn, "dpms")) as f:
+                states.append(f.read().strip().lower() == "on")
+        except OSError:
+            pass
+    return any(states) if states else None
+
+
 def set_display_power(turn_on):
     """Turn attached display(s) on/off across X11, wlroots-Wayland, Raspberry Pi
     and GNOME/generic Wayland (DDC/CI). Logs which backend ran."""
@@ -1860,29 +1987,15 @@ def set_display_power(turn_on):
         print("display {}: custom command rc={}".format(state, rc))
         return
 
-    session = os.environ.get("XDG_SESSION_TYPE", "")
-
     # 2a. X11 -> legacy xset DPMS (keep su -l for service-as-root setups)
-    if session == "x11" or (session != "wayland" and os.environ.get("DISPLAY") and shutil.which("xset")):
+    if _use_xset():
         os.system('su -l {} -c "xset -display :0 dpms force {}"'.format(config.os_user, state))
         print("display {}: xset/DPMS (X11)".format(state))
         return
 
     # 2b. wlroots Wayland (Pi labwc/wayfire, sway) -> wlr-randr per connected output
     if shutil.which("wlr-randr"):
-        env = os.environ.copy()
-        env.setdefault("WAYLAND_DISPLAY", "wayland-0")
-        if "XDG_RUNTIME_DIR" not in env:
-            # When the service runs as root, getuid() is 0 -> /run/user/0, which is not
-            # the graphical session. Resolve os_user's uid so we point at /run/user/<uid>.
-            uid = os.getuid()
-            if uid == 0 and getattr(config, "os_user", ""):
-                try:
-                    import pwd
-                    uid = pwd.getpwnam(config.os_user).pw_uid
-                except Exception:
-                    pass
-            env["XDG_RUNTIME_DIR"] = "/run/user/{}".format(uid)
+        env = _wayland_env()
         try:
             listing = subprocess.run(["wlr-randr"], capture_output=True, text=True,
                                      env=env, timeout=15).stdout
@@ -1988,12 +2101,17 @@ def on_message(client, userdata, msg):
         if result.returncode != 0:
             print("System {} failed (rc={}): {}".format(
                 action, result.returncode, result.stderr.strip()))
-    elif command == "display_off":
-        print("Turn off display")
-        set_display_power(False)
-    elif command == "display_on":
-        print("Turn on display")
-        set_display_power(True)
+    elif command in ("display_off", "display_on"):
+        turn_on = command == "display_on"
+        print("Turn on display" if turn_on else "Turn off display")
+        set_display_power(turn_on)
+        # Report the new state now instead of waiting for the next cycle.
+        # Give the monitor a moment to change power mode before reading it back.
+        def report_display_state():
+            time.sleep(2)
+            state = get_display_state()
+            publish_display_state(client, None if state is None else ("ON" if state else "OFF"))
+        threading.Thread(target=report_display_state, daemon=True).start()
     else:
         scripts = {entry[2]: entry[0] for entry in (getattr(config, 'custom_scripts', None) or [])}
         if command in scripts:

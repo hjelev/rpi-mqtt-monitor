@@ -188,6 +188,7 @@ All options live in `src/config.py`. Key settings:
 | `shutdown_button` | Add a shutdown button to HA |
 | `display_control` | Add display on/off buttons to HA (auto-detects backend: see below) |
 | `display_on_command` / `display_off_command` | Optional custom commands for display control (override auto-detection) |
+| `display_state_command` | Optional custom command that prints `on`/`off` for the Display state sensor (overrides auto-detection) |
 | `custom_scripts` | Add buttons to HA that run custom scripts/programs on the host |
 | `sleep_state` | Publish an `awake` / `sleeping` sensor on suspend/resume (service + MQTT only, see below) |
 | `group_messages` | Send all values as a single CSV message (disables discovery) |
@@ -218,6 +219,10 @@ ddcutil detect                 # confirm your monitor(s) are listed
 Each monitor must have **DDC/CI enabled in its on-screen (OSD) menu** — some ship with it off.
 
 If none of the above fits your setup, set `display_on_command` / `display_off_command` in `config.py` to any custom command, which always takes precedence over auto-detection.
+
+### Display state sensor
+
+With `display_control = True`, a **Display** `binary_sensor` (`ON` / `OFF`) is also published to `<prefix>/<host>/display_state`, so Home Assistant automations can check whether the monitor is on. It reads the state from the same backend as the buttons: `xset q` (DPMS "Monitor is On/Off") on X11, `wlr-randr` ("Enabled: yes/no") on wlroots Wayland, `vcgencmd display_power` on a Raspberry Pi, and `ddcutil getvcp d6` (power mode) over DDC/CI. If none of these is available, it falls back to the kernel's DRM connector DPMS state in `/sys/class/drm`. With several monitors, the sensor is `ON` while any of them is on. The state is refreshed every cycle and right after a display on/off button press. To use your own check, set `display_state_command` to a command that prints `on` or `off` (or `1`/`0`).
 
 ## Home Assistant Integration
 

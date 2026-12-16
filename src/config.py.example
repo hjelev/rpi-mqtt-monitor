@@ -80,6 +80,11 @@ os_user = 'os_user_to_be_replaced'
 display_on_command = ''
 display_off_command = ''
 
+# Optional: command that prints the display state ("on"/"off", or "1"/"0") for the
+# Display binary_sensor. Leave empty to auto-detect (xset q, wlr-randr, vcgencmd,
+# ddcutil getvcp d6, then the kernel DRM connector DPMS state).
+display_state_command = ''
+
 # Publish a sleep state sensor ("awake"/"sleeping") that updates right before
 # suspend/hibernate and right after resume, via systemd-logind over D-Bus.
 # Needs the systemd service (--service), MQTT (not the HA API) and the jeepney package.

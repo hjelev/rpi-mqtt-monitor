@@ -119,9 +119,21 @@
           and MQTT mode.</li>
       </ul>
 
+      <h4>Display state sensor</h4>
+      <ul>
+        <li>With <code>display_control</code> enabled, a new <strong>Display</strong>
+          <code>binary_sensor</code> (<code>ON</code> / <code>OFF</code>) reports whether the monitor
+          is on, for use in Home Assistant automations.</li>
+        <li>Read with the same backend as the on/off buttons (<code>xset q</code>,
+          <code>wlr-randr</code>, <code>vcgencmd display_power</code>, <code>ddcutil getvcp d6</code>),
+          falling back to the kernel DRM connector DPMS state. Republished right after a button press.</li>
+        <li>New optional <code>display_state_command</code> for a custom check.</li>
+      </ul>
+
       <h3>⚙️ New config keys</h3>
       <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
-        <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code></p>
+        <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code>,
+        <code>display_state_command</code></p>
 
       <h2>v1.3.3 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-13)</span></h2>
 

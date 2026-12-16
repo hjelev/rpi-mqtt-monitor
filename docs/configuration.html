@@ -62,6 +62,7 @@
           <tr><td><code>shutdown_button</code></td><td>Add a shutdown button to HA</td></tr>
           <tr><td><code>display_control</code></td><td>Add display on/off buttons to HA (auto-detects backend: see below)</td></tr>
           <tr><td><code>display_on_command</code> / <code>display_off_command</code></td><td>Optional custom commands for display control (override auto-detection)</td></tr>
+          <tr><td><code>display_state_command</code></td><td>Optional custom command that prints <code>on</code>/<code>off</code> for the Display state sensor (overrides auto-detection)</td></tr>
           <tr><td><code>custom_scripts</code></td><td>Add buttons to HA that run custom scripts/programs on the host</td></tr>
           <tr><td><code>sleep_state</code></td><td>Publish an <code>awake</code> / <code>sleeping</code> sensor on suspend/resume (service + MQTT only)</td></tr>
           <tr><td><code>group_messages</code></td><td>Send all values as a single CSV message (disables discovery)</td></tr>
@@ -112,6 +113,19 @@ ddcutil detect                 # confirm your monitor(s) are listed</code></pre>
       <p>If none of the above fits your setup, set <code>display_on_command</code> /
         <code>display_off_command</code> in <code>config.py</code> to any custom command, which always
         takes precedence over auto-detection.</p>
+
+      <h2>Display state sensor</h2>
+      <p>With <code>display_control = True</code>, a <strong>Display</strong> <code>binary_sensor</code>
+        (<code>ON</code> / <code>OFF</code>) is also published to
+        <code>&lt;prefix&gt;/&lt;host&gt;/display_state</code>, so Home Assistant automations can check
+        whether the monitor is on. It reads the state from the same backend as the buttons:
+        <code>xset q</code> on X11, <code>wlr-randr</code> on wlroots Wayland,
+        <code>vcgencmd display_power</code> on a Raspberry Pi and <code>ddcutil getvcp d6</code> over
+        DDC/CI, falling back to the kernel's DRM connector DPMS state in <code>/sys/class/drm</code>.
+        With several monitors the sensor is <code>ON</code> while any of them is on. It refreshes
+        every cycle and right after a display on/off button press. Set
+        <code>display_state_command</code> to a command printing <code>on</code> or <code>off</code>
+        to use your own check.</p>
     </main>
   </div>
 
