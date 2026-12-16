@@ -35,13 +35,32 @@
 
     <main class="content">
       <h1>External Sensors</h1>
-      <p>Supports DS18B20 (1-Wire temperature) and SHT21 (I²C temperature + humidity) sensors.</p>
+      <p>Supports DS18B20 (1-Wire temperature) and SHT21 (I²C temperature + humidity) sensors,
+        and MFRC522 / RC522 RFID readers.</p>
 
       <p>Configure in <code>config.py</code>:</p>
       <pre><code>ext_sensors = [
     ["Housing", "ds18b20", "0014531448ff", -300],
     ["ext2",    "sht21",   0,              [-300, 0]],
+    ["Door",    "mfrc522", 0,              None],
 ]</code></pre>
+
+      <h2>RFID reader (MFRC522 / RC522)</h2>
+      <p>Tags scanned on an RC522 module are sent to Home Assistant as MQTT <strong>tag scanner</strong>
+        events: they appear under <em>Settings → Tags</em> and can trigger <em>Tag scanned</em>
+        automations. A <strong>Last RFID Tag</strong> sensor holds the UID of the last tag (uppercase
+        hex, e.g. <code>04A2B3C4D5E680</code>) with a <code>scanned_at</code> attribute. A tag left on
+        the reader counts as one scan.</p>
+      <ul>
+        <li>Wiring (SPI0): SDA → GPIO8 (CE0), SCK → GPIO11, MOSI → GPIO10, MISO → GPIO9,
+          RST → 3.3V, 3.3V → 3.3V, GND → GND; IRQ unused.</li>
+        <li>Enable SPI (<code>sudo raspi-config</code> → Interface Options → SPI) and install spidev into the monitor's
+          venv: <code>rpi_mon_env/bin/pip install spidev</code> (run in the install folder).</li>
+        <li>The third field picks the SPI device: <code>0</code> = <code>/dev/spidev0.0</code>,
+          <code>"0.1"</code> = <code>/dev/spidev0.1</code>.</li>
+        <li>Live scans need the systemd service and MQTT. Run <code>rpi-mqtt-monitor --display</code>
+          to check the reader is detected.</li>
+      </ul>
 
       <p>Full setup guide:
         <a href="https://github.com/hjelev/rpi-mqtt-monitor/wiki/External-Sensors" target="_blank" rel="noopener">External Sensors wiki</a>.</p>

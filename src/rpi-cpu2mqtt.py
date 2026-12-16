@@ -31,6 +31,7 @@ if config.ext_sensors:
     sys.path.append(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ext_sensor_lib')))
     import ds18b20
     from sht21 import SHT21
+    # mfrc522 (RFID) is imported on demand: it needs spidev, which DS18B20/SHT21 users may not have
 
 
 configlanguage = configparser.ConfigParser()
@@ -381,8 +382,127 @@ def read_ext_sensors():
                 print ("Error while reading sensor %s" % item[1])
                 if config.use_availability:
                     item[3] = [None, None]
+        if item[1] == "mfrc522":
+            # In service mode a background thread owns the reader and keeps
+            # item[3] (last scanned tag) up to date. Otherwise take one reading.
+            if not rfid_scanners_started:
+                item[3] = read_rfid_once(item)
     #print (ext_sensors)
     return ext_sensors
+
+
+# --- MFRC522 RFID reader --------------------------------------------------
+# name slug -> True when the reader answered on SPI, False when it did not
+rfid_reader_ok = {}
+rfid_scanners_started = False
+
+
+def _rfid_reader(item):
+    """Open and initialise the reader of an ext_sensors mfrc522 entry."""
+    import mfrc522
+    bus, device = mfrc522.parse_spi_address(item[2])
+    reader = mfrc522.MFRC522(bus, device)
+    try:
+        reader.init()
+    except Exception:
+        reader.close()
+        raise
+    return reader
+
+
+def read_rfid_once(item):
+    """One-shot read (non-service runs): the UID of the tag on the reader, or None."""
+    slug = _slugify(item[0])
+    try:
+        reader = _rfid_reader(item)
+    except Exception as e:
+        print(f"Error: RFID reader {item[0]}: {e}")
+        rfid_reader_ok[slug] = False
+        return None
+    try:
+        import mfrc522
+        rfid_reader_ok[slug] = True
+        uid = reader.read_uid()
+        return mfrc522.format_uid(uid) if uid else None
+    finally:
+        reader.close()
+
+
+def rfid_topic(item, suffix=""):
+    return f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/mfrc522_{_slugify(item[0])}{suffix}"
+
+
+def publish_rfid_scan(mqtt_client, item, uid):
+    """Publish one tag scan: the tag-scanner event (never retained, or Home
+    Assistant would re-fire it on every restart) and the last-tag sensor."""
+    mqtt_client.publish(rfid_topic(item, "/tag"), uid, qos=config.qos, retain=False)
+    mqtt_client.publish(rfid_topic(item, "_attributes"),
+                        json.dumps({"scanned_at": datetime.now().astimezone().isoformat(timespec="seconds")}),
+                        qos=config.qos, retain=config.retain)
+    mqtt_client.publish(rfid_topic(item), uid, qos=config.qos, retain=config.retain)
+
+
+def publish_rfid_reader(mqtt_client, item):
+    """Discovery, availability and last tag of one reader (every publish cycle)."""
+    slug = _slugify(item[0])
+    if config.discovery_messages:
+        mqtt_client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_mfrc522_{slug}/config",
+                            config_json('mfrc522', device=item[0]), qos=config.qos)
+        mqtt_client.publish(f"{config.mqtt_discovery_prefix}/tag/{config.mqtt_topic_prefix}/{hostname}_mfrc522_{slug}/config",
+                            json.dumps({"topic": rfid_topic(item, "/tag"), "value_template": "{{ value }}",
+                                        "device": build_device_info()}),
+                            qos=config.qos)
+    if config.use_availability:
+        mqtt_client.publish(rfid_topic(item, "_availability"),
+                            'online' if rfid_reader_ok.get(slug) else 'offline', qos=config.qos)
+    if item[3] is not None:
+        mqtt_client.publish(rfid_topic(item), item[3], qos=config.qos, retain=config.retain)
+
+
+def rfid_scan_loop(item):
+    """Service mode: poll one reader and publish every tag presented to it.
+    Re-opens the reader after errors (e.g. loose wiring)."""
+    import mfrc522
+    slug = _slugify(item[0])
+
+    def on_scan(uid):
+        item[3] = uid
+        print(f"RFID {item[0]}: tag {uid}")
+        if system_sleeping.is_set() or client is None:
+            return
+        publish_rfid_scan(client, item, uid)
+
+    reported = False
+    while not stop_event.is_set():
+        try:
+            reader = _rfid_reader(item)
+        except Exception as e:
+            rfid_reader_ok[slug] = False
+            if not reported:
+                print(f"Error: RFID reader {item[0]}: {e} (retrying)")
+                reported = True
+            stop_event.wait(10)
+            continue
+        rfid_reader_ok[slug] = True
+        reported = False
+        print(f"RFID reader {item[0]} ready (MFRC522 version 0x{reader.version:02X})")
+        try:
+            mfrc522.RfidScanner(reader, on_scan).run(stop_event)
+        except Exception as e:
+            rfid_reader_ok[slug] = False
+            print(f"Error: RFID reader {item[0]}: {e} (reconnecting)")
+            stop_event.wait(5)
+        finally:
+            reader.close()
+
+
+def start_rfid_scanners():
+    """Start one scan thread per mfrc522 entry in ext_sensors."""
+    global rfid_scanners_started
+    readers = [item for item in (config.ext_sensors or []) if item[1] == "mfrc522"]
+    for item in readers:
+        threading.Thread(target=rfid_scan_loop, args=(item,), daemon=True).start()
+    rfid_scanners_started = bool(readers)
 
 
 def check_cpu_temp():
@@ -1023,7 +1143,12 @@ def print_measured_values(monitored_values):
 
     if "ext_sensors" in monitored_values:
         for item in (monitored_values["ext_sensors"] or []):
-            if item[3] is not None:
+            if item[1] == "mfrc522":
+                ok = rfid_reader_ok.get(_slugify(item[0]))
+                value = (f"{YELLOW}not detected{R}" if not ok else
+                         f"{WHITE}{item[3]}{R}" if item[3] else f"{WHITE}no tag{R}")
+                lines.append(_row(f"RFID {item[0]}", value))
+            elif item[3] is not None:
                 lines.append(_row(item[0], f"{WHITE}{item[3]}°C{R}"))
 
     # Scheduling section
@@ -1273,6 +1398,13 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:water-percent", device + " " + get_translation("humidity"), "%", "humidity", "measurement")
         data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + device
         data["unique_id"] = hostname + "_" + what_config + "_" + device
+    elif what_config == "mfrc522":
+        add_common_attributes(data, "mdi:nfc-variant", device + " " + get_translation("last_rfid_tag"))
+        data["state_topic"] = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/mfrc522_{_slugify(device)}"
+        data["json_attributes_topic"] = data["state_topic"] + "_attributes"
+        data["unique_id"] = f"{hostname}_mfrc522_{_slugify(device)}"
+        if config.use_availability:
+            data["availability_topic"] = data["state_topic"] + "_availability"
     elif what_config == "data_sent":
         add_common_attributes(data, "mdi:upload", get_translation("data_sent"), "MB", None, "measurement")
     elif what_config == "data_received":
@@ -1688,6 +1820,8 @@ def _publish_to_mqtt(client, monitored_values):
                 client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_temp_status_" + item[0], item[3][0], qos=config.qos, retain=config.retain)
                 # humidity
                 client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_hum_status_" + item[0], item[3][1], qos=config.qos, retain=config.retain)
+            if item[1] == "mfrc522":
+                publish_rfid_reader(client, item)
                 
     status_sensor_topic = config.mqtt_discovery_prefix + "/binary_sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_status/config"
     client.publish(status_sensor_topic, config_json('status'), qos=config.qos)
@@ -2676,6 +2810,9 @@ if __name__ == '__main__':
                 thread3.start()
         elif getattr(config, 'sleep_state', False):
             print("Sleep state: only supported with MQTT, not the Home Assistant API; ignoring.")
+
+        if not args.hass_api:
+            start_rfid_scanners()
 
         thread1 = threading.Thread(target=gather_and_send_info)
         thread1.daemon = True  # Set thread1 as a daemon thread

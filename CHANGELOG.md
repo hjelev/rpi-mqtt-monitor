@@ -125,6 +125,17 @@
   single session with `lock_session:<id>` / `logout_session:<id>`.
 - Both are off by default.
 
+#### RFID reader (MFRC522 / RC522)
+- New `mfrc522` type for `ext_sensors` forwards RFID tags scanned on an attached
+  RC522 module to Home Assistant (#268). Each scan is published as an MQTT
+  **tag scanner**, so it shows up under *Settings → Tags* and triggers
+  *Tag scanned* automations, plus a **Last RFID Tag** sensor (with a `scanned_at`
+  attribute).
+- Talks to the reader over SPI with `spidev` only (no RPi.GPIO, works on the Pi 5).
+  Reads 4, 7 and 10 byte UIDs (MIFARE Classic, Ultralight, NTAG). A tag left on
+  the reader counts as one scan.
+- Live scans need the systemd service and MQTT.
+
 ### ⚙️ New config keys
 `local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`, `suspend_button`, `hibernate_button`, `used_space_details`, `user_sessions`, `session_control`
 

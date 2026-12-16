@@ -238,6 +238,11 @@ cpu_thermal_zone = 'cpu'
 # read external sensors for temperature, humidity, pressure etc.
 ext_sensors = False
 #ext_sensors = [["Housing", "ds18b20", "0014531448ff", -300], ["ext2", "sht21", 0, [-300, 0]]] 
+# MFRC522 / RC522 RFID reader on SPI: ["Name", "mfrc522", spi, None]
+# spi: 0 = /dev/spidev0.0 (CE0), "0.1" = /dev/spidev0.1 (CE1). Needs SPI enabled
+# (raspi-config) and spidev in the venv: rpi_mon_env/bin/pip install spidev
+# Tag scans are sent to Home Assistant as tag scanner events (service mode only).
+#ext_sensors = [["Door", "mfrc522", 0, None]]
 
 # use availability, i.e. switch sensors to "unavailable" if there are issues reading them
 use_availability = False

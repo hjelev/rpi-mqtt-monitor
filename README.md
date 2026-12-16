@@ -21,7 +21,7 @@ The easiest way to monitor your Raspberry Pi or Linux system health in [Home Ass
 - **Sleep / wake state** — instant `awake` / `sleeping` sensor on suspend and resume (systemd hosts)
 - **Flexible delivery** — publish over MQTT or directly via the Home Assistant REST API
 - **Run as a service or cron job** — auto-configured by the installer
-- **External sensor support** — DS18B20 (temperature) and SHT21 (temperature + humidity)
+- **External sensor support** — DS18B20 (temperature) and SHT21 (temperature + humidity), MFRC522 / RC522 RFID readers
 - **Sensor availability** — sensors are marked unavailable in HA when readings fail
 - **Multi-language** — English, German, French, and Bulgarian
 - **Easy updates** — run `rpi-mqtt-monitor --update` or trigger from the Home Assistant UI
@@ -297,7 +297,7 @@ Requires running as the systemd service (`--service`) in MQTT mode on a systemd 
 
 ## External Sensors
 
-Supports DS18B20 (1-Wire temperature) and SHT21 (I²C temperature + humidity) sensors.
+Supports DS18B20 (1-Wire temperature) and SHT21 (I²C temperature + humidity) sensors, and MFRC522 / RC522 RFID readers.
 
 Configure in `config.py`:
 
@@ -305,8 +305,18 @@ Configure in `config.py`:
 ext_sensors = [
     ["Housing", "ds18b20", "0014531448ff", -300],
     ["ext2",    "sht21",   0,              [-300, 0]],
+    ["Door",    "mfrc522", 0,              None],
 ]
 ```
+
+### RFID reader (MFRC522 / RC522)
+
+Tags scanned on an RC522 module are sent to Home Assistant as MQTT **tag scanner** events: they appear under *Settings → Tags* and can trigger *Tag scanned* automations. A **Last RFID Tag** sensor holds the UID of the last tag (uppercase hex, e.g. `04A2B3C4D5E680`) with a `scanned_at` attribute. A tag left on the reader counts as one scan.
+
+- Wiring (SPI0): SDA → GPIO8 (CE0), SCK → GPIO11, MOSI → GPIO10, MISO → GPIO9, RST → 3.3V, 3.3V → 3.3V, GND → GND; IRQ unused.
+- Enable SPI (`sudo raspi-config` → Interface Options → SPI) and install spidev into the monitor's venv: `rpi_mon_env/bin/pip install spidev` (run in the install folder).
+- The third field picks the SPI device: `0` = `/dev/spidev0.0`, `"0.1"` = `/dev/spidev0.1`.
+- Live scans need the systemd service and MQTT. Run `rpi-mqtt-monitor --display` to check the reader is detected.
 
 Full setup guide: [External Sensors wiki](https://github.com/hjelev/rpi-mqtt-monitor/wiki/External-Sensors)
 
