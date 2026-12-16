@@ -65,6 +65,15 @@ restart_button = True
 # Enable remote shutdown button in Home Assistant
 shutdown_button = True
 
+# Enable remote suspend (sleep to RAM) button in Home Assistant. Wake the machine with
+# Wake on LAN (rpi-mqtt-monitor -w) or its power button; pair with sleep_state below
+# to see in HA when it is asleep.
+suspend_button = False
+
+# Enable remote hibernate (sleep to disk) button in Home Assistant. Needs a swap
+# partition/file at least as large as RAM and hibernation set up in the OS.
+hibernate_button = False
+
 # Enable remote update of the script via Home Assistant
 update = True
 

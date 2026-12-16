@@ -99,8 +99,16 @@
 - Optional per-target `reverse` (measure download) and `port`. A busy server is retried.
 - The installer can install `iperf3` and add a target.
 
+#### Suspend and hibernate buttons
+- New `suspend_button` and `hibernate_button` options add **System Suspend** and
+  **System Hibernate** buttons in Home Assistant, next to Restart and Shutdown (#250).
+- They run `systemctl suspend` / `systemctl hibernate`, ignoring desktop "block"
+  inhibitors like the restart and shutdown buttons. Both are off by default.
+- Pair them with `sleep_state` and Wake on LAN to put a machine to sleep and wake it
+  from Home Assistant.
+
 ### ⚙️ New config keys
-`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`
+`local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`, `suspend_button`, `hibernate_button`
 
 ## v1.3.3 (2026-06-13)
 
