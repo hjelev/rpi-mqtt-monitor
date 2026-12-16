@@ -178,6 +178,18 @@
           discovery; the orphaned sensor can be deleted once in HA.</li>
       </ul>
 
+      <h4>Configurable CPU temperature sensor</h4>
+      <ul>
+        <li>The CPU temperature source (<code>cpu_thermal_zone</code>) can now be picked from the
+          sensors <strong>detected live on your machine</strong>: in
+          <code>rpi-mqtt-monitor --config</code>, select <code>cpu_thermal_zone</code> to choose from
+          the <code>psutil</code> keys with their current readings (e.g. <code>soc_thermal</code> on a
+          Rock64), or enter a custom value.</li>
+        <li>When the configured key is unknown, the sensor now <strong>falls back to the first
+          available sensor</strong> instead of failing, so unusual SoCs report a temperature
+          out-of-the-box.</li>
+      </ul>
+
       <h4>CPU voltage on non-Pi hosts</h4>
       <ul>
         <li><code>voltage</code> now reads CPU core voltage from <strong>hwmon (lm-sensors)</strong> when
@@ -228,6 +240,20 @@
         <li><code>smartctl</code> needs root: the installer also adds a passwordless
           <code>sudoers</code> drop-in so the sensors populate under <strong>cron</strong> as well as
           the systemd service.</li>
+      </ul>
+
+      <h4>Custom scripts via MQTT</h4>
+      <ul>
+        <li>New <code>custom_scripts</code> config lets you run your own scripts/programs on the
+          host from Home Assistant. Each entry
+          <code>["/path/to/script", "mdi:icon", "payload"]</code> creates a <strong>button</strong>
+          in HA; pressing it triggers the script.</li>
+        <li>Scripts run in a background thread (so they never block monitoring), are executed
+          <strong>directly without a shell</strong>, and are bounded by
+          <code>custom_script_timeout</code> (default 300s). Only payloads listed in
+          <code>custom_scripts</code> are accepted, so stray or retained MQTT messages can't
+          trigger anything.</li>
+        <li>Requires the service to be running (<code>--service</code>).</li>
       </ul>
 
       <h3>⚙️ New config keys</h3>
