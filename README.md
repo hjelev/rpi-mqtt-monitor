@@ -189,6 +189,8 @@ All options live in `src/config.py`. Key settings:
 | `restart_button` | Add a restart button to HA |
 | `shutdown_button` | Add a shutdown button to HA |
 | `suspend_button` / `hibernate_button` | Add suspend (sleep to RAM) / hibernate (sleep to disk) buttons to HA (see below) |
+| `user_sessions` | Add a Logged-in Users sensor listing each session as attributes (see below) |
+| `session_control` | Add lock / log out session buttons to HA (see below) |
 | `display_control` | Add display on/off buttons to HA (auto-detects backend: see below) |
 | `display_on_command` / `display_off_command` | Optional custom commands for display control (override auto-detection) |
 | `display_state_command` | Optional custom command that prints `on`/`off` for the Display state sensor (overrides auto-detection) |
@@ -263,6 +265,20 @@ Run `rpi-mqtt-monitor --hass_wake` to print the YAML snippet for a Home Assistan
 ### Suspend and hibernate
 
 Set `suspend_button = True` and/or `hibernate_button = True` to add **System Suspend** and **System Hibernate** buttons next to Restart and Shutdown. They run `systemctl suspend` / `systemctl hibernate` the same way the restart and shutdown buttons run `reboot` / `poweroff`, so they need the systemd service (`--service`) and MQTT. Suspend keeps your session (open apps and browser tabs) in RAM and resumes in seconds; hibernate saves it to disk and powers off, which needs a swap partition or file at least as large as RAM and hibernation set up in the OS (`busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate` should print `"yes"`). Wake the machine with Wake on LAN (below) or its power button, and enable `sleep_state` to see in Home Assistant when it is asleep.
+
+### Logged-in users and session control
+
+Set `user_sessions = True` to add a **Logged-in Users** sensor. Its state is the number of user sessions, read from systemd-logind (`loginctl`), or from utmp on systems without it. Its attributes list the user names and each session: `id`, `user`, `kind` (`desktop`, `remote` for SSH and other remote logins, or `console`), `remote_host`, `tty`, `locked` and `since` (login time). Background sessions, like the systemd user manager and the display manager's login screen, are not counted.
+
+Set `session_control = True` to add three buttons:
+
+| Button | Does |
+|---|---|
+| **Lock Sessions** | Locks every session (`loginctl lock-sessions`) |
+| **Log Out Remote Sessions** | Ends every remote (SSH) session |
+| **Log Out All Sessions** | Ends every user session, desktop ones included: unsaved work in them is lost |
+
+To act on one session, publish `lock_session:<id>` or `logout_session:<id>` to the command topic (`<discovery_prefix>/update/<host>/command`), with an `id` from the sensor's attributes. Ids are checked against the live session list. Session control needs the systemd service (`--service`) and MQTT. Locking, and logging out other users, need root: run the service as root or give its user passwordless `sudo` for `loginctl`.
 
 ### Sleep / wake state
 

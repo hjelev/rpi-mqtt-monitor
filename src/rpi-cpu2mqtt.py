@@ -688,6 +688,156 @@ def check_all_ssd_health():
     return ssd_health
 
 
+_SESSION_PROPS = ("Id", "Name", "Class", "Type", "Remote", "RemoteHost", "TTY",
+                  "Seat", "Service", "State", "LockedHint", "Leader")
+_GRAPHICAL_SESSION_TYPES = ("x11", "wayland", "mir")
+
+
+def _parse_loginctl_show(text):
+    """Parse `loginctl show-session ID... -p ...` output: one KEY=VALUE block per
+    session, blocks separated by blank lines. Returns a list of dicts."""
+    blocks, current = [], {}
+    for line in (text or "").splitlines():
+        if not line.strip():
+            if current:
+                blocks.append(current)
+                current = {}
+            continue
+        key, sep, value = line.partition("=")
+        if sep:
+            current[key] = value
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+def _session_kind(props):
+    """'desktop', 'remote' (SSH etc.) or 'console' for a logind session."""
+    if props.get("Type") in _GRAPHICAL_SESSION_TYPES:
+        return "desktop"
+    if props.get("Remote") == "yes":
+        return "remote"
+    return "console"
+
+
+def _session_since(leader):
+    """Login time as an ISO timestamp, from the session leader's start time."""
+    try:
+        started = psutil.Process(int(leader)).create_time()
+        return datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds")
+    except (ValueError, TypeError, psutil.Error):
+        return None
+
+
+def _session_from_props(props):
+    return {
+        "id": props.get("Id"),
+        "user": props.get("Name"),
+        "kind": _session_kind(props),
+        "type": props.get("Type") or None,
+        "remote_host": props.get("RemoteHost") or None,
+        "tty": props.get("TTY") or None,
+        "seat": props.get("Seat") or None,
+        "service": props.get("Service") or None,
+        "state": props.get("State") or None,
+        "locked": props.get("LockedHint") == "yes",
+        "since": _session_since(props.get("Leader")),
+    }
+
+
+def get_user_sessions():
+    """Logged-in user sessions from systemd-logind, as a list of dicts.
+    Background sessions (user manager, display-manager greeter) are left out.
+    Falls back to utmp (psutil.users()) without logind; returns None on failure."""
+    if shutil.which("loginctl"):
+        try:
+            listing = subprocess.run(["loginctl", "list-sessions", "--no-legend", "--no-pager"],
+                                     capture_output=True, text=True, timeout=10)
+            if listing.returncode == 0:
+                ids = [ln.split()[0] for ln in listing.stdout.splitlines() if ln.strip()]
+                if not ids:
+                    return []
+                cmd = ["loginctl", "show-session", "--no-pager", *ids]
+                for prop in _SESSION_PROPS:
+                    cmd += ["-p", prop]
+                # A session that ended between the two calls makes this exit non-zero
+                # but the others are still printed, so the return code is not checked.
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+                return [_session_from_props(p) for p in _parse_loginctl_show(out)
+                        if p.get("Class", "").startswith("user")]
+        except Exception as e:
+            print("loginctl failed:", e)
+    try:
+        sessions = []
+        for u in psutil.users():
+            sessions.append({
+                "id": None, "user": u.name,
+                "kind": "remote" if u.host and not u.host.startswith(":") else "console",
+                "type": None, "remote_host": u.host or None, "tty": u.terminal or None,
+                "seat": None, "service": None, "state": None, "locked": False,
+                "since": datetime.fromtimestamp(u.started).astimezone().isoformat(timespec="seconds"),
+            })
+        return sessions
+    except Exception as e:
+        print("Error reading logged-in users:", e)
+        return None
+
+
+def user_sessions_attributes(sessions):
+    """HA attributes for the user_sessions sensor."""
+    sessions = sessions or []
+    return {
+        "users": sorted({s["user"] for s in sessions if s.get("user")}),
+        "sessions": sessions,
+    }
+
+
+def _loginctl_action(*args):
+    """Run a loginctl action. Locking, and ending another user's session, need
+    root (polkit), so when run as a normal user retry through passwordless sudo."""
+    cmd = ["loginctl", "--no-ask-password", *args]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    if result.returncode != 0 and os.geteuid() != 0:
+        result = subprocess.run(["sudo", "-n", *cmd], capture_output=True, text=True, timeout=30)
+    if result.returncode != 0:
+        print("loginctl {} failed (rc={}): {}".format(
+            " ".join(args), result.returncode, result.stderr.strip()))
+    return result.returncode == 0
+
+
+def control_user_sessions(command):
+    """Handle a session_control command. Returns True if the command was one of them.
+      lock_sessions           lock every session (screen lock)
+      logout_remote_sessions  end every remote (SSH) session
+      logout_all_sessions     end every user session, desktop ones included
+      lock_session:<id>       lock one session
+      logout_session:<id>     end one session
+    Session ids are checked against the live session list before use."""
+    action, _, session_id = command.partition(":")
+    if action == "lock_sessions" and not session_id:
+        print("Locking all sessions")
+        _loginctl_action("lock-sessions")
+        return True
+    if action in ("logout_remote_sessions", "logout_all_sessions") and not session_id:
+        sessions = get_user_sessions() or []
+        targets = [s for s in sessions if s.get("id") and
+                   (action == "logout_all_sessions" or s["kind"] == "remote")]
+        print("Logging out {} session(s)".format(len(targets)))
+        for s in targets:
+            _loginctl_action("terminate-session", s["id"])
+        return True
+    if action in ("lock_session", "logout_session"):
+        known = {s["id"] for s in (get_user_sessions() or []) if s.get("id")}
+        if session_id not in known:
+            print("Ignored '{}': no user session with id '{}'.".format(command, session_id))
+            return True
+        verb = "lock-session" if action == "lock_session" else "terminate-session"
+        print("{} session {}".format("Locking" if action == "lock_session" else "Logging out", session_id))
+        _loginctl_action(verb, session_id)
+        return True
+    return False
+
+
 def print_measured_values(monitored_values):
     import re as _re
 
@@ -838,6 +988,18 @@ def print_measured_values(monitored_values):
         v = monitored_values["display_state"]
         c = BGREEN if v == "ON" else (GRAY if v == "OFF" else YELLOW)
         lines.append(_row("Display", f"{BOLD}{c}{v or 'unknown'}{R}"))
+
+    if "user_sessions" in monitored_values:
+        sessions = monitored_values["user_sessions"]
+        if sessions is None:
+            lines.append(_row("Users", f"{YELLOW}unknown{R}"))
+        elif not sessions:
+            lines.append(_row("Users", f"{GRAY}nobody logged in{R}"))
+        for s in sessions or []:
+            where = s.get("remote_host") or s.get("tty") or s.get("seat") or ""
+            lock = f"  {YELLOW}locked{R}" if s.get("locked") else ""
+            lines.append(_row("User", f"{WHITE}{s.get('user')}{R}  {CYAN}{s.get('kind')}{R}"
+                                      f"  {GRAY}{where}{R}{lock}"))
 
     if "update" in monitored_values:
         v = monitored_values["update"]
@@ -1061,6 +1223,15 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:snowflake", get_translation("system_hibernate"))
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
         data["payload_press"] = "hibernate"
+    elif what_config == "user_sessions":
+        add_common_attributes(data, "mdi:account-multiple", get_translation("logged_in_users"), None, None, "measurement")
+        data["json_attributes_topic"] = data["state_topic"] + "_attributes"
+    elif what_config in ("lock_sessions", "logout_remote_sessions", "logout_all_sessions"):
+        icons = {"lock_sessions": "mdi:lock", "logout_remote_sessions": "mdi:account-network-off",
+                 "logout_all_sessions": "mdi:logout"}
+        add_common_attributes(data, icons[what_config], get_translation(what_config))
+        data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
+        data["payload_press"] = what_config
     elif what_config == "display_on":
         add_common_attributes(data, "mdi:monitor", get_translation("monitor_on"))
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
@@ -1287,7 +1458,13 @@ def _disk_detail_name(key):
 
 def publish_to_hass_api(monitored_values):
     for param, value in monitored_values.items():
-        if value:
+        if param == 'user_sessions':
+            if value is not None:
+                attributes = config_json("user_sessions", "0", True)
+                attributes.update(user_sessions_attributes(value))
+                send_sensor_data_to_home_assistant(f"sensor.{hostname.replace('-','_')}_user_sessions",
+                                                   len(value), attributes)
+        elif value:
             if param == 'drive_temps' and isinstance(value, dict):
                 for device, temp in value.items():
                     entity_id = f"sensor.{hostname.replace('-','_')}_{device}_temp"
@@ -1363,7 +1540,7 @@ def publish_to_mqtt(monitored_values):
 
 
 def _publish_to_mqtt(client, monitored_values):
-    non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'disk_details', 'iperf3', 'custom_scripts']
+    non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'user_sessions', 'session_control', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'disk_details', 'iperf3', 'custom_scripts']
   # Publish standard monitored values
     for key, value in monitored_values.items():
         if key not in non_standard_values and key in config.__dict__ and config.__dict__[key]:
@@ -1397,6 +1574,15 @@ def _publish_to_mqtt(client, monitored_values):
                            config_json('display_state'), qos=config.qos)
         if "display_state" in monitored_values:
             publish_display_state(client, monitored_values["display_state"])
+    if getattr(config, "session_control", False) and config.discovery_messages:
+        for action in ("lock_sessions", "logout_remote_sessions", "logout_all_sessions"):
+            client.publish(f"{config.mqtt_discovery_prefix}/button/{config.mqtt_topic_prefix}/{hostname}_{action}/config",
+                           config_json(action), qos=config.qos)
+    if "user_sessions" in monitored_values:
+        if config.discovery_messages:
+            client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_user_sessions/config",
+                           config_json("user_sessions"), qos=config.qos)
+        publish_user_sessions(client, monitored_values["user_sessions"])
     if getattr(config, 'custom_scripts', None):
         for script_path, icon, payload in config.custom_scripts:
             key = "custom_script_" + re.sub(r'[^a-zA-Z0-9_-]', '_', payload)
@@ -1546,6 +1732,17 @@ def publish_display_state(client, state):
         client.publish(topic + "_availability", 'offline' if state is None else 'online', qos=config.qos)
     if state is not None:
         client.publish(topic, state, qos=config.qos, retain=config.retain)
+
+
+def publish_user_sessions(client, sessions):
+    """Publish the user_sessions count and its session list attributes; None = unknown."""
+    topic = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/user_sessions"
+    if config.use_availability:
+        client.publish(topic + "_availability", 'offline' if sessions is None else 'online', qos=config.qos)
+    if sessions is not None:
+        client.publish(topic + "_attributes", json.dumps(user_sessions_attributes(sessions)),
+                       qos=config.qos, retain=config.retain)
+        client.publish(topic, len(sessions), qos=config.qos, retain=config.retain)
 
 
 def bulk_publish_to_mqtt(monitored_values):
@@ -1907,6 +2104,8 @@ def collect_monitored_values():
     if config.display_control:
         state = get_display_state()
         monitored_values["display_state"] = None if state is None else ("ON" if state else "OFF")
+    if getattr(config, "user_sessions", False):
+        monitored_values["user_sessions"] = get_user_sessions()
     if config.ext_sensors:
         monitored_values["ext_sensors"] = read_ext_sensors()
     if config.net_io:
@@ -2260,9 +2459,16 @@ def on_message(client, userdata, msg):
         "hibernate": "hibernate_button",
         "display_on": "display_control",
         "display_off": "display_control",
+        "lock_sessions": "session_control",
+        "logout_remote_sessions": "session_control",
+        "logout_all_sessions": "session_control",
+        "lock_session": "session_control",
+        "logout_session": "session_control",
     }
-    if command in command_gates and not getattr(config, command_gates[command], False):
-        print("Ignored '{}': {} is disabled in config.".format(command, command_gates[command]))
+    # Per-session commands carry the session id after a colon (lock_session:<id>).
+    gate_key = command.split(":", 1)[0]
+    if gate_key in command_gates and not getattr(config, command_gates[gate_key], False):
+        print("Ignored '{}': {} is disabled in config.".format(command, command_gates[gate_key]))
         return
 
     if command == "install":
@@ -2326,6 +2532,15 @@ def on_message(client, userdata, msg):
             state = get_display_state()
             publish_display_state(client, None if state is None else ("ON" if state else "OFF"))
         threading.Thread(target=report_display_state, daemon=True).start()
+    elif gate_key in ("lock_sessions", "logout_remote_sessions", "logout_all_sessions",
+                      "lock_session", "logout_session"):
+        def control_and_report():
+            control_user_sessions(command)
+            if getattr(config, "user_sessions", False):
+                # Report the new session list now instead of waiting for the next cycle.
+                time.sleep(2)
+                publish_user_sessions(client, get_user_sessions())
+        threading.Thread(target=control_and_report, daemon=True).start()
     else:
         scripts = {entry[2]: entry[0] for entry in (getattr(config, 'custom_scripts', None) or [])}
         if command in scripts:

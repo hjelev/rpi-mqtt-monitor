@@ -57,6 +57,19 @@
         as large as RAM and hibernation set up in the OS. Wake the machine with Wake on LAN or its
         power button, and enable <code>sleep_state</code> to see when it is asleep.</p>
 
+      <h2>Logged-in users and session control</h2>
+      <p>Set <code>user_sessions = True</code> to add a <strong>Logged-in Users</strong> sensor. Its
+        state is the number of user sessions (from systemd-logind, else utmp); its attributes list
+        each session's <code>id</code>, <code>user</code>, <code>kind</code> (<code>desktop</code>,
+        <code>remote</code> or <code>console</code>), <code>remote_host</code>, <code>tty</code>,
+        <code>locked</code> and <code>since</code>.</p>
+      <p>Set <code>session_control = True</code> to add <strong>Lock Sessions</strong>,
+        <strong>Log Out Remote Sessions</strong> (SSH) and <strong>Log Out All Sessions</strong>
+        buttons. To act on one session, publish <code>lock_session:&lt;id&gt;</code> or
+        <code>logout_session:&lt;id&gt;</code> to the command topic. Needs the systemd service and
+        MQTT; locking and logging out other users need root or passwordless <code>sudo</code> for
+        <code>loginctl</code>. Logging out a desktop session loses its unsaved work.</p>
+
       <h2>Wake on LAN</h2>
       <p>Run <code>rpi-mqtt-monitor --hass_wake</code> to print the YAML snippet for a Home Assistant
         Wake-on-LAN switch preconfigured with your device's MAC address and IP.</p>
