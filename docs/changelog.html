@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Changelog · Raspberry Pi MQTT Monitor</title>
+  <link rel="icon" type="image/png" href="images/logo_small.png" />
+  <link rel="stylesheet" href="assets/styles.css" />
+  <script src="assets/nav.js" defer></script>
+  <script defer src="https://m.masoko.net/core-util" data-website-id="cea85e2c-c730-4118-afeb-ab506840b885"></script>
+</head>
+<body>
+  <header class="site-header">
+    <button class="hamburger" aria-label="Toggle navigation">☰</button>
+    <a class="brand" href="index.html"><img class="brand-logo" src="images/logo_small.png" alt="" /> Raspberry Pi MQTT Monitor</a>
+    <span class="spacer"></span>
+    <a class="gh" href="https://github.com/hjelev/rpi-mqtt-monitor" target="_blank" rel="noopener">GitHub ↗</a>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <nav>
+        <div class="nav-title">Documentation</div>
+        <a href="index.html">Home</a>
+        <a href="monitoring.html">What Gets Monitored</a>
+        <a href="installation.html">Installation</a>
+        <a href="cli.html">CLI Reference</a>
+        <a href="configuration.html">Configuration</a>
+        <a href="home-assistant.html">Home Assistant</a>
+        <a href="external-sensors.html">External Sensors</a>
+        <a href="changelog.html" class="active">Changelog</a>
+      </nav>
+    </aside>
+    <div class="backdrop"></div>
+
+    <main class="content">
+      <h1>Changelog</h1>
+
+      <h2>v1.4.0</h2>
+
+      <h3>✨ New Features</h3>
+
+      <h4>Status is now a binary_sensor</h4>
+      <ul>
+        <li>The device <strong>status</strong> entity is now published as a Home Assistant
+          <code>binary_sensor</code> with <code>device_class: connectivity</code>
+          (Connected / Disconnected), instead of a plain text sensor reporting
+          <code>online</code> / <code>offline</code>. This makes it usable in HA groups and
+          group-state alerts without extra templating.</li>
+        <li><strong>Migration note:</strong> because the entity's domain changes from
+          <code>sensor</code> to <code>binary_sensor</code>, existing installs will see the old
+          <code>sensor.&lt;host&gt;_status</code> go unavailable. The new
+          <code>binary_sensor.&lt;host&gt;_status</code> is created automatically via MQTT
+          discovery; the orphaned sensor can be deleted once in HA.</li>
+      </ul>
+
+      <h4>CPU voltage on non-Pi hosts</h4>
+      <ul>
+        <li><code>voltage</code> now reads CPU core voltage from <strong>hwmon (lm-sensors)</strong> when
+          <code>vcgencmd</code> is not available, so the sensor works on x86 / Ubuntu hosts with a
+          supported Super-I/O driver exposing a <code>Vcore</code> rail (e.g. via
+          <code>sensors-detect</code>).</li>
+        <li>When neither <code>vcgencmd</code> nor an hwmon Vcore sensor is present (typical on x86
+          mini-PCs with no Super-I/O voltage chip), the sensor no longer reports a misleading
+          <code>0 V</code> — it reports no value (shown as <strong>unavailable</strong> in Home
+          Assistant when <code>use_availability</code> is enabled).</li>
+      </ul>
+
+      <h4>Interactive configurator</h4>
+      <ul>
+        <li>New <code>rpi-mqtt-monitor --config</code> (<code>-c</code>) launches a
+          <strong>terminal UI for editing <code>config.py</code></strong>.</li>
+        <li>Navigate settings with the <strong>↑/↓</strong> arrows; each setting shows its description
+          and default value.</li>
+        <li>Press <strong>Enter</strong> to edit — booleans toggle; numbers and strings open an inline
+          editor pre-filled with the current value (<strong>Esc</strong> cancels). Press
+          <strong>s</strong> to save, <strong>q</strong> to quit.</li>
+        <li>Edits are written back <strong>preserving comments, ordering, formatting, inline comments
+          and the existing quote style</strong>; complex settings (lists, the output function) are
+          shown read-only with a note to edit them in the file.</li>
+      </ul>
+
+      <h4>IP address sensors</h4>
+      <ul>
+        <li>New opt-in sensors expose the device's network addresses: <strong>Local IPv4</strong>,
+          <strong>Local IPv6</strong>, <strong>External IPv4</strong>, and <strong>External IPv6</strong>.</li>
+        <li>Local addresses are detected via a UDP socket (no traffic sent); external addresses are
+          resolved through an outbound HTTPS call to <code>api.ipify.org</code> / <code>api6.ipify.org</code>.</li>
+        <li>All four are <strong>disabled by default</strong>; the installer now prompts to enable the
+          local and/or external IP sensors.</li>
+      </ul>
+
+      <h4>SSD health monitoring</h4>
+      <ul>
+        <li>New per-drive <strong>SSD health</strong> sensors gathered from <code>smartctl</code>
+          (<code>smartmontools</code>): <strong>SMART overall status</strong>,
+          <strong>wear / life used (%)</strong>, <strong>power-on hours</strong>, and
+          <strong>data written (TB)</strong>.</li>
+        <li>Works with both <strong>NVMe</strong> and <strong>SATA SSDs</strong> — NVMe values come from
+          the uniform SMART health log; SATA wear and data-written are best-effort from the vendor
+          attribute table.</li>
+        <li>Installer <strong>autodetects non-rotating drives</strong> and prompts to install
+          <code>smartmontools</code> and enable the sensors.</li>
+        <li><code>smartctl</code> needs root: the installer also adds a passwordless
+          <code>sudoers</code> drop-in so the sensors populate under <strong>cron</strong> as well as
+          the systemd service.</li>
+      </ul>
+
+      <h4>Sleep / wake state sensor</h4>
+      <ul>
+        <li>New <code>sleep_state</code> option adds a <strong>Sleep State</strong> sensor
+          (<code>awake</code> / <code>sleeping</code>) that updates the moment the machine suspends
+          or hibernates, and again on resume.</li>
+        <li>The service listens to <strong>systemd-logind over D-Bus</strong>
+          (<code>PrepareForSleep</code>) and holds a short "delay" inhibitor lock, so
+          <code>sleeping</code> is published before the system actually sleeps.</li>
+        <li>On resume it reconnects, publishes <code>awake</code> and sends fresh readings
+          immediately. Uses the pure-Python <code>jeepney</code> package; requires the service
+          and MQTT mode.</li>
+      </ul>
+
+      <h3>⚙️ New config keys</h3>
+      <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
+        <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code></p>
+
+      <h2>v1.3.3 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-13)</span></h2>
+
+      <h3>✨ New Features</h3>
+
+      <h4>NVIDIA &amp; AMD GPU monitoring</h4>
+      <ul>
+        <li>GPU monitoring now supports <strong>NVIDIA</strong> and <strong>AMD</strong> alongside Intel.</li>
+        <li><strong>NVIDIA</strong> sensors via the native <code>pynvml</code> library
+          (<code>nvidia-ml-py</code>): <strong>Utilization %</strong>, <strong>Memory %</strong>,
+          <strong>Frequency (MHz)</strong>, <strong>Power (W)</strong>, <strong>Temperature (°C)</strong>.</li>
+        <li><strong>AMD</strong> sensors read straight from <strong>sysfs</strong>
+          (<code>/sys/class/drm</code>, in-kernel <code>amdgpu</code> driver) with no external tools:
+          <strong>Utilization %</strong>, <strong>Memory %</strong>, <strong>Frequency (MHz)</strong>,
+          <strong>Power (W)</strong>, <strong>Temperature (°C)</strong>.</li>
+        <li>Unlike Intel (<code>intel_gpu_top</code>, root-only), NVIDIA and AMD reads
+          <strong>do not require root</strong>, so they also populate under cron.</li>
+        <li>Installer now <strong>autodetects the GPU vendor</strong>
+          (<code>lspci</code> / <code>nvidia-smi</code> / <code>amdgpu</code>) and prompts to enable the
+          matching sensors, installing only what each vendor needs.</li>
+      </ul>
+
+      <h3>🛠 Improvements</h3>
+      <ul>
+        <li><strong>Intel GPU sensor</strong> now works with older <code>intel-gpu-tools</code> builds
+          that don't support the <code>-m</code> flag.</li>
+      </ul>
+
+      <h3>🐛 Bug Fixes</h3>
+      <ul>
+        <li>Fixed <strong>on-screen display (<code>-d</code>) rendering</strong>: the model name carried
+          a trailing NUL byte on Raspberry Pi (pulling the box border left) and a leading space on other
+          platforms (shifting the Model/Manufacturer rows one character right). Both values are now
+          cleaned at the source, which also tidies the MQTT payloads.</li>
+      </ul>
+
+      <h3>⚙️ New config keys</h3>
+      <p><code>nvidia_gpu_util</code>, <code>nvidia_gpu_mem</code>, <code>nvidia_gpu_freq</code>,
+        <code>nvidia_gpu_power</code>, <code>nvidia_gpu_temp</code>, <code>amd_gpu_util</code>,
+        <code>amd_gpu_mem</code>, <code>amd_gpu_freq</code>, <code>amd_gpu_power</code>,
+        <code>amd_gpu_temp</code></p>
+
+      <h2>v1.3.2 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-13)</span></h2>
+
+      <h3>✨ New Features</h3>
+      <ul>
+        <li><strong>Track free space on multiple paths/drives</strong> via the new
+          <code>used_space_paths</code> option — each entry
+          (<code>{'name': ..., 'path': ...}</code>) becomes its own "used space" sensor.</li>
+      </ul>
+
+      <h3>🛠 Improvements</h3>
+      <ul>
+        <li>Disk usage is now measured with <strong><code>df</code></strong>, improving support for
+          multiple mounts.</li>
+      </ul>
+
+      <h3>⚙️ New config keys</h3>
+      <p><code>used_space_paths</code></p>
+
+      <h2>v1.3.1 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-12)</span></h2>
+
+      <h3>🛠 Improvements</h3>
+      <ul>
+        <li>Improved <strong>display / monitor on-off control</strong>.</li>
+        <li>Published the <strong>documentation site</strong> under <code>docs/</code>.</li>
+      </ul>
+
+      <h2>v1.3.0 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-12)</span></h2>
+      <p>A feature-packed release focused on <strong>display control</strong>, <strong>secure/flexible
+        MQTT connectivity</strong>, <strong>Intel GPU monitoring</strong>, and a substantially
+        improved installer &amp; on-screen display.</p>
+
+      <h3>✨ New Features</h3>
+
+      <h4>Display / monitor on-off control</h4>
+      <ul>
+        <li>Turn attached displays <strong>on/off from Home Assistant</strong> via new
+          <code>Monitor On</code> / <code>Monitor Off</code> buttons.</li>
+        <li>Auto-detecting backend that works across environments: <strong>X11</strong>
+          (<code>xset</code> DPMS), <strong>wlroots Wayland</strong> (<code>wlr-randr</code>),
+          <strong>Raspberry Pi</strong> (<code>vcgencmd</code>), and
+          <strong>GNOME / generic Wayland</strong> (<code>ddcutil</code> over DDC/CI).</li>
+        <li>Optional <code>display_on_command</code> / <code>display_off_command</code> config
+          overrides for custom setups.</li>
+        <li>Installer now <strong>detects your display backend and offers to install the required
+          tool and permissions</strong> (including <code>ddcutil</code> + <code>i2c-dev</code> +
+          <code>i2c</code> group setup).</li>
+      </ul>
+
+      <h4>MQTT over TLS/SSL</h4>
+      <ul>
+        <li>New <code>mqtt_tls</code> option to connect to brokers over <strong>SSL (port 8883)</strong>,
+          with <code>mqtt_tls_ca_certs</code> (self-signed CA) and <code>mqtt_tls_insecure</code> options.</li>
+        <li>Installer prompts for SSL and auto-suggests port <strong>8883</strong>.</li>
+      </ul>
+
+      <h4>MQTT over WebSockets</h4>
+      <ul>
+        <li>New <code>mqtt_websockets</code> + <code>mqtt_websocket_path</code> options to connect via
+          <strong>MQTT-over-WebSockets</strong> (<code>ws</code>/<code>wss</code>).</li>
+        <li>Installer prompts for WebSockets and path, with WebSocket-aware port defaults
+          (<strong>9001</strong> for ws, <strong>8084</strong> for wss).</li>
+      </ul>
+
+      <h4>Intel GPU monitoring</h4>
+      <ul>
+        <li>Four new sensors from <code>intel_gpu_top</code>: <strong>Render/3D busy %</strong>,
+          <strong>Video busy %</strong>, <strong>Frequency (MHz)</strong>, and <strong>Power (W)</strong>.</li>
+        <li>Installer can install <code>intel-gpu-tools</code> and enable the sensors on request.</li>
+        <li><em>Note:</em> requires running as the systemd service (root).</li>
+      </ul>
+
+      <h3>🛠 Improvements</h3>
+      <ul>
+        <li><strong>Reworked installer</strong> — new welcome screen, clearer prompts, better error
+          handling, and a smarter scheduling step that recommends the <strong>systemd service</strong>
+          when service-only features (display control, Intel GPU) are enabled.</li>
+        <li><strong>Improved on-screen display</strong> (<code>-d</code>) with refreshed UI, progress
+          bars, and an <strong>update-progress view</strong>.</li>
+        <li>Expanded and clarified <strong>README</strong> documentation.</li>
+      </ul>
+
+      <h3>🐛 Bug Fixes</h3>
+      <ul>
+        <li>Fixed <strong>restart and shutdown</strong> behavior on Ubuntu.</li>
+        <li><strong>Uninstaller</strong> now removes the symlink in <code>bin</code>.</li>
+        <li>Various smaller bug fixes across the installer and main script.</li>
+      </ul>
+
+      <h3>⚙️ New config keys</h3>
+      <p><code>display_control</code>, <code>display_on_command</code>, <code>display_off_command</code>,
+        <code>os_user</code>, <code>mqtt_tls</code>, <code>mqtt_tls_ca_certs</code>,
+        <code>mqtt_tls_insecure</code>, <code>mqtt_websockets</code>, <code>mqtt_websocket_path</code>,
+        <code>intel_gpu_render</code>, <code>intel_gpu_video</code>, <code>intel_gpu_freq</code>,
+        <code>intel_gpu_power</code></p>
+
+      <p style="color:var(--text-soft)"><strong>Full changelog:</strong>
+        <code>1.2.4..v1.3.0</code> (16 commits, 2026-03-26 → 2026-06-12)</p>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    Raspberry Pi MQTT Monitor ·
+    <a href="https://github.com/hjelev/rpi-mqtt-monitor" target="_blank" rel="noopener">GitHub</a> ·
+    <a href="https://github.com/hjelev/rpi-mqtt-monitor/releases" target="_blank" rel="noopener">Releases</a>
+  </footer>
+</body>
+</html>

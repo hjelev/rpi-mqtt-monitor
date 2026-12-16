@@ -1,13 +1,24 @@
 from random import randrange
 
 # Script version
-version = "0.6.3"
+version = "1.3.3"
 
 # MQTT server configuration
 mqtt_host = "ip address or host"
 mqtt_user = "username"
 mqtt_password = "password"
 mqtt_port = "1883"
+# Enable TLS/SSL for the MQTT connection (typically with mqtt_port = "8883").
+# Uses the system CA certificates. For a broker with a self-signed certificate,
+# set mqtt_tls_ca_certs to your CA file, or set mqtt_tls_insecure = True to skip
+# certificate verification (less secure).
+mqtt_tls = False
+mqtt_tls_ca_certs = ""
+mqtt_tls_insecure = False
+# Use WebSockets as the MQTT transport instead of plain TCP. Common ports:
+# 9001 (ws) or 8084 (wss). Set mqtt_websocket_path to your broker's WS endpoint.
+mqtt_websockets = False
+mqtt_websocket_path = "/mqtt"
 mqtt_discovery_prefix = "homeassistant"
 mqtt_topic_prefix = "rpi-MQTT-monitor"
 mqtt_uns_structure = ""
@@ -60,8 +71,35 @@ update = True
 # Enable control of attached display(s) via Home Assistant
 display_control = False
 
-# user for which display_control is enabled
+# user for which display_control is enabled (used by the X11/xset backend)
 os_user = 'os_user_to_be_replaced'
+
+# Optional: override the display on/off commands. Leave empty to auto-detect a backend
+# (xset for X11, wlr-randr for wlroots Wayland, vcgencmd for Raspberry Pi, ddcutil for
+# GNOME/generic Wayland). Set these if your setup needs a custom command.
+display_on_command = ''
+display_off_command = ''
+
+# Publish a sleep state sensor ("awake"/"sleeping") that updates right before
+# suspend/hibernate and right after resume, via systemd-logind over D-Bus.
+# Needs the systemd service (--service), MQTT (not the HA API) and the jeepney package.
+sleep_state = False
+
+# Run custom scripts/programs on the host from Home Assistant buttons.
+# Each entry: ["/path/to/script", "mdi:icon", "unique_payload"]
+#   - executed directly (no shell) so it must be an executable file / script
+#     with a shebang; wrap multi-command logic in your own .sh
+#   - icon is any Material Design Icons name (mdi:...)
+#   - payload is a short, unique id used as the button's payload and to match
+#     the incoming command
+# Empty list disables the feature. The service must be running (--service).
+custom_scripts = []
+# custom_scripts = [
+#     ["/home/pi/scripts/backup.sh", "mdi:backup-restore", "run_backup"],
+# ]
+
+# Max seconds a custom script may run before it is killed.
+# custom_script_timeout = 300
 
 # By default, the 'hostname' will be used as device name in home assistant.
 # To set a custom device name, uncomment the following line and set the custom name.
@@ -76,6 +114,19 @@ cpu_load = True
 cpu_temp = True
 used_space = True
 used_space_path = '/'
+
+# APC UPS sensors (apcupsd required)
+ups_status = False
+ups_bcharge = False
+ups_timeleft = False
+
+# Monitor additional disk paths/drives, each as its own "used space" sensor.
+# 'name' is the friendly label (also used in the MQTT topic, slugified).
+# Add as many entries as needed. Uncomment and edit to enable.
+# used_space_paths = [
+#     {'name': 'Home', 'path': '/home'},
+#     {'name': 'Data', 'path': '/mnt/data'},
+# ]
 voltage = False
 sys_clock_speed = False
 swap = False
@@ -87,9 +138,20 @@ net_io = True
 # Check storage devices temperatures - experimental feature, disabled by default
 drive_temps = False
 
+# SSD health via smartctl (needs smartmontools; enable through install.sh).
+# Requires root — values populate when run as the systemd service, or in cron
+# mode via the sudoers drop-in the installer adds. NVMe and SATA SSDs supported.
+ssd_health = False
+
 # Enable wifi_signal for unit of measuring % or wifi_signal_dbm for unit of meaning dBm
 wifi_signal = False
 wifi_signal_dbm = False
+
+# Local and external IP address sensors (external_* make an outbound HTTPS call to api.ipify.org)
+local_ipv4 = False
+local_ipv6 = False
+external_ipv4 = False
+external_ipv6 = False
 
 # This works only on raspbery pi version 5 with stock fan
 rpi5_fan_speed = False
@@ -100,7 +162,32 @@ rpi_power_status = False
 # Check for apt updates - experimental feature, disabled by default, updated with update_check_interval
 apt_updates = False
 
-# Change the thermal zone if you have issues with cpu temps
+# Intel GPU stats via intel_gpu_top (needs intel-gpu-tools; enable through install.sh).
+# Requires root, so values only populate when running as the systemd service.
+intel_gpu_render = False
+intel_gpu_video = False
+intel_gpu_freq = False
+intel_gpu_power = False
+
+# NVIDIA GPU stats via pynvml (pip: nvidia-ml-py; needs the NVIDIA driver). No root needed.
+# Enable through install.sh.
+nvidia_gpu_util = False
+nvidia_gpu_mem = False
+nvidia_gpu_freq = False
+nvidia_gpu_power = False
+nvidia_gpu_temp = False
+
+# AMD GPU stats via sysfs (/sys/class/drm; in-kernel amdgpu driver). No extra tools, no root.
+# Enable through install.sh.
+amd_gpu_util = False
+amd_gpu_mem = False
+amd_gpu_freq = False
+amd_gpu_power = False
+amd_gpu_temp = False
+
+# psutil sensor key used for the CPU temperature. Run `rpi-mqtt-monitor --config`
+# and edit this to pick from the sensors detected on your board (e.g. 'soc_thermal'
+# on a Rock64). If unset/unknown, the first available sensor is used.
 cpu_thermal_zone = 'cpu'
 
 # read external sensors for temperature, humidity, pressure etc.

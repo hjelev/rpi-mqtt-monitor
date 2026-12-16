@@ -9,8 +9,10 @@ from datetime import datetime
 import socket
 import paho.mqtt.client as paho
 import json
+import math
 import os
 import sys
+import shutil
 import argparse
 import threading
 import update
@@ -43,7 +45,7 @@ def check_wifi_signal(format):
         full_cmd =  "ls /sys/class/ieee80211/*/device/net/"
         interface = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0].strip().decode("utf-8")
         full_cmd = "/sbin/iwconfig {} | grep -i quality".format(interface)
-        wifi_signal = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0]
+        wifi_signal = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).communicate()[0]
 
         if format == 'dbm':
             wifi_signal = wifi_signal.decode("utf-8").strip().split(' ')[4].split('=')[1]
@@ -57,13 +59,27 @@ def check_wifi_signal(format):
     return wifi_signal
 
 
-def check_used_space(path):
-    st = os.statvfs(path)
-    free_space = st.f_bavail * st.f_frsize
-    total_space = st.f_blocks * st.f_frsize
-    used_space = int(100 - ((free_space / total_space) * 100))
+def _slugify(text):
+    """Lowercase, keep [a-z0-9_], collapse the rest to single underscores. Used to
+    turn a user-supplied disk name into a topic-safe sensor key."""
+    s = re.sub(r'[^a-z0-9]+', '_', str(text).strip().lower()).strip('_')
+    return s or 'disk'
 
-    return used_space
+
+def check_used_space(path):
+    try:
+        st = os.statvfs(path)
+        total = st.f_blocks * st.f_frsize          # total size
+        free = st.f_bfree * st.f_frsize            # truly free blocks
+        avail = st.f_bavail * st.f_frsize          # available to unprivileged users
+        used = total - free
+        denominator = used + avail
+        if denominator == 0:
+            return None if config.use_availability else 0
+        # Match df's Use%: used / (used + avail), excluding root-reserved blocks, rounded up
+        return math.ceil(used / denominator * 100)
+    except Exception:
+        return None if config.use_availability else 0
 
 
 def check_cpu_load():
@@ -71,28 +87,36 @@ def check_cpu_load():
 
 
 def check_voltage():
-    try:
-        full_cmd = "vcgencmd measure_volts | cut -f2 -d= | sed 's/000//'"
-        voltage = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).communicate()[0]
-        voltage = voltage.strip()[:-1]
-    except Exception:
-        voltage = None if config.use_availability else 0
-
-    return voltage.decode('utf8')
+    # Raspberry Pi: VideoCore firmware via vcgencmd
+    if shutil.which("vcgencmd"):
+        try:
+            full_cmd = "vcgencmd measure_volts | cut -f2 -d= | sed 's/000//'"
+            voltage = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).communicate()[0]
+            voltage = voltage.strip()[:-1].decode('utf8')
+            if voltage:
+                return voltage
+        except Exception:
+            pass
+    # Non-Pi (x86 / Ubuntu): CPU Vcore from hwmon (lm-sensors style)
+    voltage = _read_cpu_voltage_hwmon()
+    if voltage is not None:
+        return voltage
+    # No real source (e.g. x86 without a Super-I/O Vcore sensor): report no
+    # value so HA shows unavailable instead of a misleading 0 V, regardless of
+    # use_availability. A zero-length retained publish also clears any stale 0.
+    return None
 
 
 def check_swap():
-    full_cmd = "free | grep -i swap | awk 'NR == 1 {if($2 > 0) {print $3/$2*100} else {print 0}}'"
     try:
+        full_cmd = "free | grep -i swap | awk 'NR == 1 {if($2 > 0) {print $3/$2*100} else {print 0}}'"
         swap = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).communicate()[0]
         if not swap:
             return None if config.use_availability else 0
-        swap = round(float(swap.decode("utf-8").replace(",", ".")), 1)
+        return round(float(swap.decode("utf-8").replace(",", ".")), 1)
     except Exception as e:
         print(f"Error reading swap: {e}")
         return None if config.use_availability else 0
-
-    return swap
 
 
 def check_memory():
@@ -140,6 +164,36 @@ def check_rpi_power_status():
     except Exception as e:
         return "Error: " + str(e)
 
+def check_apcups():
+    """
+    Read APC UPS information from apcupsd.
+    """
+
+    try:
+        result = subprocess.run(
+            ["apcaccess", "status"],
+            capture_output=True,
+            text=True,
+            timeout=5
+        )
+
+        values = {}
+
+        for line in result.stdout.splitlines():
+            if ":" not in line:
+                continue
+
+            key, value = line.split(":", 1)
+            values[key.strip()] = value.strip()
+
+        return {
+            "ups_status": values.get("STATUS"),
+            "ups_bcharge": float(values.get("BCHARGE", "0").split()[0]),
+            "ups_timeleft": float(values.get("TIMELEFT", "0").split()[0])
+        }
+
+    except Exception:
+        return None
 
 def check_service_file_exists():
     service_file_path = "/etc/systemd/system/rpi-mqtt-monitor.service"
@@ -181,7 +235,13 @@ def read_ext_sensors():
             # if sensor ID in unknown, then we try to get it
             # this only works for a single DS18B20 sensor
             if item[2]==0:
-                item[2] = ds18b20.get_available_sensors()[0]
+                available = ds18b20.get_available_sensors()
+                if not available:
+                    print("Error: no DS18B20 sensors found on 1-wire bus")
+                    if config.use_availability:
+                        item[3] = None
+                    continue
+                item[2] = available[0]
             temp = ds18b20.sensor_DS18B20(sensor_id=item[2])
             item[3] = temp
             # in case that some error occurs during reading, we get -300
@@ -219,7 +279,10 @@ def check_cpu_temp():
         elif "coretemp" in temps:
             cpu_temp = temps["coretemp"][0].current
         else:
-            raise ValueError("CPU temperature sensor not found.")
+            # Unknown SoC (e.g. Rock64 'soc_thermal'): use the first reported
+            # sensor so the value works out-of-the-box. Override the choice via
+            # config.cpu_thermal_zone (the configurator can list the options).
+            cpu_temp = temps[next(iter(temps))][0].current
 
         return round(cpu_temp, 2) 
     except Exception as e:
@@ -228,25 +291,29 @@ def check_cpu_temp():
 
 
 def check_sys_clock_speed():
-    full_cmd = "awk '{printf (\"%0.0f\",$1/1000); }' </sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
-    byte_data = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0]
-    sys_clock_speed = int(byte_data.decode("utf-8").strip())
-    return sys_clock_speed
+    try:
+        full_cmd = "awk '{printf (\"%0.0f\",$1/1000); }' </sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
+        byte_data = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0]
+        return int(byte_data.decode("utf-8").strip())
+    except Exception:
+        return None if config.use_availability else 0
 
 
 def check_uptime(format):
-    if format == 'timestamp':
-        full_cmd = "uptime -s"
-        tz_cmd = "date +%z"
-        tz_str = subprocess.Popen(tz_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0].decode('utf-8').strip()
-        timestamp_str = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0].decode('utf-8').strip()
-        timestamp = datetime.strptime(timestamp_str, '%Y-%m-%d %H:%M:%S')
-        iso_timestamp = timestamp.isoformat() + tz_str  # Append correct offset to indicate `local` time
-        return iso_timestamp
-    else:
-        full_cmd = "awk '{print int($1"+format+")}' /proc/uptime"
-
-    return int(subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0])
+    try:
+        if format == 'timestamp':
+            full_cmd = "uptime -s"
+            tz_cmd = "date +%z"
+            tz_str = subprocess.Popen(tz_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0].decode('utf-8').strip()
+            timestamp_str = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0].decode('utf-8').strip()
+            timestamp = datetime.strptime(timestamp_str, '%Y-%m-%d %H:%M:%S')
+            iso_timestamp = timestamp.isoformat() + tz_str  # Append correct offset to indicate `local` time
+            return iso_timestamp
+        else:
+            full_cmd = "awk '{print int($1"+format+")}' /proc/uptime"
+        return int(subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0])
+    except Exception:
+        return None if config.use_availability else 0
 
 
 def check_model_name():
@@ -256,18 +323,27 @@ def check_model_name():
         full_cmd = "cat /proc/cpuinfo  | grep 'name'| uniq"
         model_name = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).communicate()[0].decode("utf-8")
         try:
-            model_name = model_name.split(':')[1].replace('\n', '')
+            model_name = model_name.split(':')[1]
         except Exception:
             model_name = None if config.use_availability else 'Unknown'
+
+   # devicetree appends a trailing NUL and cpuinfo a leading space/newline; strip both so
+   # display width and MQTT payloads stay clean.
+   if isinstance(model_name, str):
+        model_name = model_name.replace('\x00', '').strip()
 
    return model_name
 
 
 def check_rpi5_fan_speed():
-   full_cmd = "cat /sys/devices/platform/cooling_fan/hwmon/*/fan1_input"
-   rpi5_fan_speed = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).communicate()[0].decode("utf-8").strip()
-
-   return rpi5_fan_speed
+    try:
+        full_cmd = "cat /sys/devices/platform/cooling_fan/hwmon/*/fan1_input"
+        rpi5_fan_speed = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).communicate()[0].decode("utf-8").strip()
+        if not rpi5_fan_speed:
+            return None if config.use_availability else 0
+        return rpi5_fan_speed
+    except Exception:
+        return None if config.use_availability else 0
 
 
 def get_os():
@@ -283,15 +359,16 @@ def get_os():
 
 def get_manufacturer():
     try:
-        if 'Raspberry' not in check_model_name():
+        model = check_model_name()
+        if model and 'Raspberry' not in model:
             full_cmd = "cat /proc/cpuinfo  | grep 'vendor'| uniq"
             pretty_name = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).communicate()[0].decode("utf-8")
-            pretty_name = pretty_name.split(':')[1].replace('\n', '')
+            pretty_name = pretty_name.split(':')[1].strip()
         else:
             pretty_name = 'Raspberry Pi'
     except Exception:
         pretty_name = None if config.use_availability else 'Unknown'
-        
+
     return(pretty_name)
 
 
@@ -329,6 +406,27 @@ def get_network_ip():
     finally:
         s.close()
     return IP
+
+
+def get_local_ipv6():
+    s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    try:
+        # Google public DNS over IPv6; need not be reachable, no packets are sent
+        s.connect(('2001:4860:4860::8888', 1))
+        ip = s.getsockname()[0]
+    except Exception:
+        ip = None if config.use_availability else ''
+    finally:
+        s.close()
+    return ip
+
+
+def get_external_ip(version=4):
+    url = 'https://api.ipify.org' if version == 4 else 'https://api6.ipify.org'
+    try:
+        return requests.get(url, timeout=10).text.strip()
+    except Exception:
+        return None if config.use_availability else ''
 
 
 def get_mac_address():
@@ -384,64 +482,269 @@ def check_all_drive_temps():
     return drive_temps
 
 
+def _list_ssd_devices():
+    """Return [(device_path, friendly_name), ...] for non-rotational disks
+    (NVMe and SATA SSDs). Rotational HDDs and virtual loop/ram devices are skipped."""
+    devices = []
+    for block in sorted(glob.glob('/sys/block/*')):
+        name = os.path.basename(block)
+        if name.startswith('loop') or name.startswith('ram') or name.startswith('zram'):
+            continue
+        try:
+            with open(os.path.join(block, 'queue/rotational'), 'r') as f:
+                if f.read().strip() != '0':
+                    continue
+        except Exception:
+            continue
+        devices.append(("/dev/" + name, name))
+    return devices
+
+
+def get_smartctl_data(device_path):
+    """Run smartctl and return the parsed JSON dict, or None on failure.
+    smartctl sets low exit-code bits when SMART flags trip but still emits valid
+    JSON, so the return code is ignored and only stdout is parsed."""
+    try:
+        out = subprocess.run(
+            ["sudo", "-n", "smartctl", "-j", "-H", "-A", "-i", device_path],
+            capture_output=True, text=True, timeout=15).stdout.strip()
+        # Empty stdout means smartctl couldn't run (missing binary, no passwordless
+        # sudo, etc.). Treat as "no data" and skip the drive silently so the message
+        # never leaks onto the -d display.
+        if not out:
+            return None
+        return json.loads(out)
+    except Exception:
+        return None
+
+
+def _extract_ssd_metrics(data):
+    """Pull health, wear (% life used), power-on hours and data written (TB) from
+    a smartctl JSON dict. NVMe values come from the uniform health log; SATA values
+    are best-effort from the vendor attribute table. Missing metrics are omitted."""
+    metrics = {}
+    status = data.get("smart_status", {})
+    if "passed" in status:
+        metrics["health"] = "PASSED" if status["passed"] else "FAILED"
+
+    nvme_log = data.get("nvme_smart_health_information_log")
+    if nvme_log:
+        if nvme_log.get("percentage_used") is not None:
+            metrics["wear"] = nvme_log["percentage_used"]
+        if nvme_log.get("power_on_hours") is not None:
+            metrics["power_on_hours"] = nvme_log["power_on_hours"]
+        units = nvme_log.get("data_units_written")
+        if units is not None:
+            # each NVMe data unit = 1000 * 512 bytes; truncate (not round) to 2
+            # decimals to match smartctl's own "[x.xx TB]" display
+            metrics["data_written"] = int(units * 512000 / 1e10) / 100
+    else:
+        attrs = {a.get("id"): a for a in data.get("ata_smart_attributes", {}).get("table", [])}
+        poh = attrs.get(9, {}).get("raw", {}).get("value")
+        if poh is not None:
+            metrics["power_on_hours"] = poh
+        # normalized 'value' = % life remaining (100 = new); wear = 100 - remaining
+        for wid in (231, 233, 177, 202):
+            remaining = attrs.get(wid, {}).get("value")
+            if remaining is not None:
+                metrics["wear"] = 100 - remaining
+                break
+        lbas = attrs.get(241, {}).get("raw", {}).get("value")
+        if lbas is not None:
+            metrics["data_written"] = int(lbas * 512 / 1e10) / 100
+    return metrics
+
+
+def check_all_ssd_health():
+    """Return {friendly_name: {metric: value, ...}, ...} for every SSD, gathered
+    from smartctl. Drives that return no usable data are skipped."""
+    ssd_health = {}
+    for device_path, name in _list_ssd_devices():
+        data = get_smartctl_data(device_path)
+        if not data:
+            continue
+        metrics = _extract_ssd_metrics(data)
+        if metrics:
+            ssd_health[name] = metrics
+    return ssd_health
+
+
 def print_measured_values(monitored_values):
+    import re as _re
+
+    R      = '\033[0m'
+    BOLD   = '\033[1m'
+    DIM    = '\033[2m'
+    CYAN   = '\033[0;36m'
+    BCYAN  = '\033[1;36m'
+    WHITE  = '\033[1;37m'
+    BGREEN = '\033[1;32m'
+    YELLOW = '\033[0;33m'
+    RED    = '\033[0;31m'
+    GRAY   = '\033[0;37m'
+
+    W  = 60
+    LD = '═' * W
+    LS = '─' * W
+
+    def _vlen(s):
+        return len(_re.sub(r'\033\[[0-9;]*m', '', s))
+
+    def _rpad(s):
+        return s + ' ' * max(0, W - _vlen(s))
+
+    def _center(colored_s, visible_s):
+        l = (W - len(visible_s)) // 2
+        r = W - len(visible_s) - l
+        return ' ' * l + colored_s + ' ' * r
+
+    def _row(label, value):
+        inner = f"  {GRAY}{label:<16}{R}{value}"
+        return f"{BCYAN}║{R}{_rpad(inner)}{BCYAN}║{R}"
+
+    def _section(title):
+        inner = f"  {BOLD}{CYAN}{title}{R}"
+        return (f"{BCYAN}╠{LD}╣{R}\n"
+                f"{BCYAN}║{R}{_rpad(inner)}{BCYAN}║{R}\n"
+                f"{BCYAN}╠{LS}╣{R}")
+
+    def _bar(value, width=12, warn=70, crit=90):
+        try:
+            pct = min(float(value) / 100.0, 1.0)
+        except (TypeError, ValueError):
+            return ''
+        filled = round(pct * width)
+        c = BGREEN if pct * 100 < warn else (YELLOW if pct * 100 < crit else RED)
+        return f"{c}{'█' * filled}{DIM}{'░' * (width - filled)}{R}"
+
+    def _cpct(value, unit='%', warn=70, crit=90):
+        try:
+            v = float(value)
+            c = RED if v >= crit else (YELLOW if v >= warn else BGREEN)
+            return f"{BOLD}{c}{value}{unit}{R}"
+        except (TypeError, ValueError):
+            return f"{value}{unit}"
+
+    def _ctemp(value, warn=65, crit=80):
+        try:
+            v = float(value)
+            c = RED if v >= crit else (YELLOW if v >= warn else BGREEN)
+            return f"{BOLD}{c}{value}°C{R}"
+        except (TypeError, ValueError):
+            return f"{value}°C"
+
     remote_version = update.check_git_version_remote(script_dir)
-    output = """:: rpi-mqtt-monitor :: v {}
+    lines = [f"\n{BCYAN}╔{LD}╗{R}"]
 
-:: Device Information
-   Model Name: {}
-   Manufacturer: {}
-   OS: {}
-   Hostname: {}
-   IP Address: {}
-   MAC Address: {}
-""".format(config.version, check_model_name(), get_manufacturer(), get_os(), hostname, get_network_ip(), get_mac_address())
+    title_v = f"rpi-mqtt-monitor  v{config.version}"
+    title_c = f"{BOLD}{WHITE}rpi-mqtt-monitor{R}  {CYAN}v{config.version}{R}"
+    lines.append(f"{BCYAN}║{R}{_center(title_c, title_v)}{BCYAN}║{R}")
 
-    output += "   Service Sleep Time: {} seconds\n".format(config.service_sleep_time)
+    # Device section
+    lines.append(_section("DEVICE"))
+    lines.append(_row("Model",       f"{WHITE}{check_model_name()}{R}"))
+    lines.append(_row("Manufacturer",f"{WHITE}{get_manufacturer()}{R}"))
+    lines.append(_row("OS",          f"{WHITE}{get_os()}{R}"))
+    lines.append(_row("Hostname",    f"{CYAN}{hostname}{R}"))
+    lines.append(_row("IP Address",  f"{CYAN}{get_network_ip()}{R}"))
+    lines.append(_row("MAC Address", f"{GRAY}{get_mac_address()}{R}"))
+    lines.append(_row("Sleep",       f"{WHITE}{config.service_sleep_time}s{R}"))
     if config.update:
-        output += "   Update Check Interval: {} seconds\n".format(config.update_check_interval)
-    # Add dynamic measured values with units
-    measured_values = {
-        get_translation("cpu_load"): ("cpu_load", "%"),
-        get_translation("cpu_temperature"): ("cpu_temp", "°C"),
-        get_translation("used_space"): ("used_space", "%"),
-        get_translation("voltage"): ("voltage", "V"),
-        get_translation("cpu_clock_speed"): ("sys_clock_speed", "MHz"),
-        get_translation("disk_swap"): ("swap", "%"),
-        get_translation("memory_usage"): ("memory", "%"),
-        get_translation("uptime"): ("uptime", ""),
-        get_translation("wifi_signal"): ("wifi_signal", "%"),
-        get_translation("wifi_signal_strength")+" [dBm]": ("wifi_signal_dbm", "dBm"),
-        get_translation("fan_speed"): ("rpi5_fan_speed", "RPM"),
-        get_translation("rpi_power_status"): ("rpi_power_status", ""),
-        get_translation("update"): ("update", ""),
-        get_translation("external_sensors"): ("ext_sensors", ""),
-        get_translation("data_sent"): ("data_sent", "MB"),
-        get_translation("data_received"): ("data_received", "MB")
-    }
+        lines.append(_row("Update Check", f"{WHITE}{config.update_check_interval}s{R}"))
 
-    output += "\n:: Measured values\n"
-    for label, (key, unit) in measured_values.items():
+    # Measurements section
+    lines.append(_section("MEASUREMENTS"))
+
+    bar_metrics = [
+        ("cpu_load",    "CPU Load",    "%",   70, 90),
+        ("memory",      "Memory",      "%",   70, 90),
+        ("used_space",  "Disk",        "%",   70, 90),
+        ("swap",        "Swap",        "%",   50, 80),
+        ("wifi_signal", "WiFi Signal", "%",   None, None),
+    ]
+    for key, label, unit, warn, crit in bar_metrics:
         if key in monitored_values:
-            output += f"   {label}: {monitored_values[key]} {unit}\n"
+            v = monitored_values[key]
+            w, c = (warn or 70), (crit or 90)
+            lines.append(_row(label, f"{_bar(v, warn=w, crit=c)}  {_cpct(v, unit, w, c)}"))
 
-    if config.drive_temps:
-        drive_temps = check_all_drive_temps()
-        if len(drive_temps) > 0:
-            for device, temp in drive_temps.items():
-                output += f"   {device.capitalize()} Temp: {temp:.2f}°C\n"
-    output += "\n:: Scheduling\n "
+    if "cpu_temp" in monitored_values:
+        lines.append(_row("CPU Temp", _ctemp(monitored_values["cpu_temp"])))
 
+    plain_metrics = [
+        ("sys_clock_speed", "Clock Speed", "MHz"),
+        ("voltage",         "Voltage",     "V"),
+        ("wifi_signal_dbm", "WiFi",        "dBm"),
+        ("rpi5_fan_speed",  "Fan Speed",   "RPM"),
+        ("data_sent",       "Data Sent",   "MB"),
+        ("data_received",   "Data Recv",   "MB"),
+        ("intel_gpu_render", "GPU Render", "%"),
+        ("intel_gpu_video",  "GPU Video",  "%"),
+        ("intel_gpu_freq",   "GPU Freq",   "MHz"),
+        ("intel_gpu_power",  "GPU Power",  "W"),
+        ("nvidia_gpu_util",  "GPU Util",   "%"),
+        ("nvidia_gpu_mem",   "GPU Mem",    "%"),
+        ("nvidia_gpu_freq",  "GPU Freq",   "MHz"),
+        ("nvidia_gpu_power", "GPU Power",  "W"),
+        ("nvidia_gpu_temp",  "GPU Temp",   "°C"),
+        ("amd_gpu_util",     "GPU Util",   "%"),
+        ("amd_gpu_mem",      "GPU Mem",    "%"),
+        ("amd_gpu_freq",     "GPU Freq",   "MHz"),
+        ("amd_gpu_power",    "GPU Power",  "W"),
+        ("amd_gpu_temp",     "GPU Temp",   "°C"),
+    ]
+    for key, label, unit in plain_metrics:
+        if key in monitored_values:
+            lines.append(_row(label, f"{WHITE}{monitored_values[key]} {unit}{R}"))
+
+    if "uptime" in monitored_values:
+        lines.append(_row("Uptime", f"{WHITE}{monitored_values['uptime']}{R}"))
+
+    if "rpi_power_status" in monitored_values:
+        lines.append(_row("Power Status", f"{WHITE}{monitored_values['rpi_power_status']}{R}"))
+
+    if "update" in monitored_values:
+        v = monitored_values["update"]
+        c, label = (YELLOW, f"available  {GRAY}({v}){R}") if v else (BGREEN, "up to date")
+        lines.append(_row("Update", f"{BOLD}{c}{label}{R}"))
+
+    if "used_space_paths" in monitored_values:
+        for name, used in (monitored_values["used_space_paths"] or {}).items():
+            lines.append(_row(f"{name.replace('_',' ').title()} Disk",
+                              f"{_bar(used, warn=70, crit=90)}  {_cpct(used, '%', 70, 90)}"))
+
+    if "drive_temps" in monitored_values:
+        for device, temp in (monitored_values["drive_temps"] or {}).items():
+            lines.append(_row(f"{device.capitalize()} Temp", _ctemp(f"{temp:.1f}")))
+
+    if "ext_sensors" in monitored_values:
+        for item in (monitored_values["ext_sensors"] or []):
+            if item[3] is not None:
+                lines.append(_row(item[0], f"{WHITE}{item[3]}°C{R}"))
+
+    # Scheduling section
+    lines.append(_section("SCHEDULING"))
+    scheduled = False
     if check_service_file_exists():
-        output += "  Running as Service\n"
+        lines.append(f"{BCYAN}║{R}{_rpad(f'  {BGREEN}●{R}  systemd service')}{BCYAN}║{R}")
+        scheduled = True
     if check_crontab_entry():
-        output += "  Running as Cron Job\n"
-        
-    output += """\n:: Installation directory :: {}
+        lines.append(f"{BCYAN}║{R}{_rpad(f'  {BGREEN}●{R}  cron job')}{BCYAN}║{R}")
+        scheduled = True
+    if not scheduled:
+        lines.append(f"{BCYAN}║{R}{_rpad(f'  {YELLOW}○{R}  not scheduled')}{BCYAN}║{R}")
 
-:: Release notes {}: 
-{}""".format(os.path.dirname(script_dir), remote_version, get_release_notes(remote_version))
-    print(output)
+    # Release notes
+    import textwrap as _tw
+    rn = get_release_notes(remote_version).strip()
+    if rn:
+        lines.append(_section(f"RELEASE NOTES  {GRAY}v{remote_version}{R}"))
+        for rline in rn.splitlines():
+            for wline in (_tw.wrap(rline, W - 2) or ['']):
+                lines.append(f"{BCYAN}║{R}{_rpad('  ' + wline)}{BCYAN}║{R}")
+
+    lines.append(f"{BCYAN}╚{LD}╝{R}\n")
+    print('\n'.join(lines))
     
 
 def extract_text(html_string):
@@ -458,7 +761,7 @@ def get_release_notes(version):
         response = subprocess.run(['curl', '-s', url], capture_output=True)
         release_notes = response.stdout.decode('utf-8').split("What's Changed")[1].split("</div>")[0].replace("</h2>","").split("<p>")[0]
     except Exception:
-        release_notes = None if config.use_availability else "No release notes available"
+        release_notes = "No release notes available"
 
     lines = extract_text(release_notes).split('\n')
     lines = ["   * "+ line for line in lines if line.strip() != ""]
@@ -509,12 +812,42 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "hass:thermometer", get_translation("cpu_temperature"), "°C", "temperature", "measurement")
     elif what_config == "used_space":
         add_common_attributes(data, "mdi:harddisk", get_translation("disk_usage"), "%", None, "measurement")
+    elif what_config.startswith("used_space_"):
+        add_common_attributes(data, "mdi:harddisk",
+                              device.replace('_', ' ').title() + " " + get_translation("disk_usage"),
+                              "%", None, "measurement")
     elif what_config == "voltage":
         add_common_attributes(data, "mdi:flash", get_translation("cpu_voltage"), "V", "voltage", "measurement")
     elif what_config == "swap":
         add_common_attributes(data, "mdi:harddisk", get_translation("disk_swap"), "%", None, "measurement")
     elif what_config == "memory":
         add_common_attributes(data, "mdi:memory", get_translation("memory_usage"), "%", None, "measurement")
+    elif what_config == "ups_status":
+        add_common_attributes(
+            data,
+            "mdi:battery",
+            "UPS Status"
+        )
+
+    elif what_config == "ups_bcharge":
+        add_common_attributes(
+            data,
+            "mdi:battery-high",
+            "UPS Battery Charge",
+            "%",
+            "battery",
+            "measurement"
+        )
+
+    elif what_config == "ups_timeleft":
+        add_common_attributes(
+            data,
+            "mdi:timer-outline",
+            "UPS Runtime Remaining",
+            "min",
+            None,
+            "measurement"
+        )
     elif what_config == "sys_clock_speed":
         add_common_attributes(data, "mdi:speedometer", get_translation("cpu_clock_speed"), "MHz", "frequency", "measurement")
     elif what_config == "uptime":
@@ -529,9 +862,21 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:wifi", get_translation("wifi_signal_strength"), "dBm", "signal_strength", "measurement")
     elif what_config == "rpi5_fan_speed":
         add_common_attributes(data, "mdi:fan", get_translation("fan_speed"), "RPM", None, "measurement")
+    elif what_config == "local_ipv4":
+        add_common_attributes(data, "mdi:ip-network", "Local IPv4 Address")
+    elif what_config == "local_ipv6":
+        add_common_attributes(data, "mdi:ip-network", "Local IPv6 Address")
+    elif what_config == "external_ipv4":
+        add_common_attributes(data, "mdi:wan", "External IPv4 Address")
+    elif what_config == "external_ipv6":
+        add_common_attributes(data, "mdi:wan", "External IPv6 Address")
     elif what_config == "status":
-        add_common_attributes(data, "mdi:lan-connect", get_translation("status"))
-        data["value_template"] = "{{ 'online' if value == '1' else 'offline' }}"
+        add_common_attributes(data, "mdi:lan-connect", get_translation("status"), None, "connectivity")
+        data["payload_on"] = "1"
+        data["payload_off"] = "0"
+    elif what_config == "sleep_state":
+        add_common_attributes(data, "mdi:power-sleep", get_translation("sleep_state"), None, "enum")
+        data["options"] = ["awake", "sleeping"]
     elif what_config == "git_update":
         add_common_attributes(data, "mdi:git", get_translation("rpi_mqtt_monitor"), None, "update", "measurement")
         data["title"] = "Device Update"
@@ -541,11 +886,16 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:update", get_translation("rpi_mqtt_monitor"), None, "firmware")
         data["title"] = "New Version"
         data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "git_update"
-        data["value_template"] = "{{ {'installed_version': value_json.installed_ver, 'latest_version': value_json.new_ver } | to_json }}"
+        data["value_template"] = (
+            "{{ {'installed_version': value_json.installed_ver, "
+            "'latest_version': value_json.new_ver, "
+            "'in_progress': value_json.in_progress | default(false), "
+            "'update_percentage': value_json.update_percentage | default(none)} | to_json }}"
+        )
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
         data["payload_install"] = "install"
         data['release_url'] = "https://github.com/hjelev/rpi-mqtt-monitor/releases/tag/" + version
-        data['entity_picture'] = "https://raw.githubusercontent.com/hjelev/rpi-mqtt-monitor/refs/heads/master/images/update_icon.png"
+        data['entity_picture'] = "https://raw.githubusercontent.com/hjelev/rpi-mqtt-monitor/refs/heads/master/images/logo_small.png"
         data['release_summary'] = get_release_notes(version)
     elif what_config == "restart_button":
         add_common_attributes(data, "mdi:restart", get_translation("system_restart"))
@@ -556,19 +906,24 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:power", get_translation("system_shutdown"))
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
         data["payload_press"] = "shutdown"
-        data["device_class"] = "restart"
     elif what_config == "display_on":
         add_common_attributes(data, "mdi:monitor", get_translation("monitor_on"))
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
         data["payload_press"] = "display_on"
-        data["device_class"] = "restart"
     elif what_config == "display_off":
         add_common_attributes(data, "mdi:monitor", get_translation("monitor_off"))
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
         data["payload_press"] = "display_off"
-        data["device_class"] = "restart"
     elif what_config == device + "_temp":
         add_common_attributes(data, "hass:thermometer", device + " " + get_translation("temperature"), "°C", "temperature", "measurement")
+    elif what_config == device + "_ssd_health":
+        add_common_attributes(data, "mdi:harddisk", device + " SSD Health")
+    elif what_config == device + "_ssd_wear":
+        add_common_attributes(data, "mdi:gauge", device + " SSD Wear", "%", None, "measurement")
+    elif what_config == device + "_ssd_power_on_hours":
+        add_common_attributes(data, "mdi:timer-outline", device + " SSD Power-On Hours", "h", "duration", "total_increasing")
+    elif what_config == device + "_ssd_data_written":
+        add_common_attributes(data, "mdi:database-arrow-up", device + " SSD Data Written", "TB", None, "total_increasing")
     elif what_config == "rpi_power_status":
         add_common_attributes(data, "mdi:flash", get_translation("rpi_power_status"))
     elif what_config == "apt_updates":
@@ -589,6 +944,34 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:upload", get_translation("data_sent"), "MB", None, "measurement")
     elif what_config == "data_received":
         add_common_attributes(data, "mdi:download", get_translation("data_received"), "MB", None, "measurement")
+    elif what_config == "intel_gpu_render":
+        add_common_attributes(data, "mdi:expansion-card", "Intel GPU Render", "%", None, "measurement")
+    elif what_config == "intel_gpu_video":
+        add_common_attributes(data, "mdi:video", "Intel GPU Video", "%", None, "measurement")
+    elif what_config == "intel_gpu_freq":
+        add_common_attributes(data, "mdi:speedometer", "Intel GPU Frequency", "MHz", "frequency", "measurement")
+    elif what_config == "intel_gpu_power":
+        add_common_attributes(data, "mdi:flash", "Intel GPU Power", "W", "power", "measurement")
+    elif what_config == "nvidia_gpu_util":
+        add_common_attributes(data, "mdi:expansion-card", "NVIDIA GPU Utilization", "%", None, "measurement")
+    elif what_config == "nvidia_gpu_mem":
+        add_common_attributes(data, "mdi:memory", "NVIDIA GPU Memory", "%", None, "measurement")
+    elif what_config == "nvidia_gpu_freq":
+        add_common_attributes(data, "mdi:speedometer", "NVIDIA GPU Frequency", "MHz", "frequency", "measurement")
+    elif what_config == "nvidia_gpu_power":
+        add_common_attributes(data, "mdi:flash", "NVIDIA GPU Power", "W", "power", "measurement")
+    elif what_config == "nvidia_gpu_temp":
+        add_common_attributes(data, "mdi:thermometer", "NVIDIA GPU Temperature", "°C", "temperature", "measurement")
+    elif what_config == "amd_gpu_util":
+        add_common_attributes(data, "mdi:expansion-card", "AMD GPU Utilization", "%", None, "measurement")
+    elif what_config == "amd_gpu_mem":
+        add_common_attributes(data, "mdi:memory", "AMD GPU Memory", "%", None, "measurement")
+    elif what_config == "amd_gpu_freq":
+        add_common_attributes(data, "mdi:speedometer", "AMD GPU Frequency", "MHz", "frequency", "measurement")
+    elif what_config == "amd_gpu_power":
+        add_common_attributes(data, "mdi:flash", "AMD GPU Power", "W", "power", "measurement")
+    elif what_config == "amd_gpu_temp":
+        add_common_attributes(data, "mdi:thermometer", "AMD GPU Temperature", "°C", "temperature", "measurement")
 
 def config_json(what_config, device="0", hass_api=False):
     data = build_data_template(what_config)
@@ -607,6 +990,27 @@ def config_json(what_config, device="0", hass_api=False):
     return json.dumps(data)
 
 
+def mqtt_transport():
+    """Return the paho transport for the configured connection: "websockets" when
+    mqtt_websockets is set, otherwise "tcp". Must be passed to the Client() constructor."""
+    return "websockets" if getattr(config, "mqtt_websockets", False) else "tcp"
+
+
+def configure_mqtt_connection(client):
+    """Apply post-construction connection options to the MQTT client. Sets the WebSocket
+    path when mqtt_websockets is enabled, and TLS when mqtt_tls is set (e.g. port 8883):
+    system CA certs by default, honouring an optional CA file and insecure mode.
+    (The transport itself is set in the Client() constructor via mqtt_transport().)"""
+    if getattr(config, "mqtt_websockets", False):
+        path = getattr(config, "mqtt_websocket_path", "") or "/mqtt"
+        client.ws_set_options(path=path)
+    if getattr(config, "mqtt_tls", False):
+        ca_certs = getattr(config, "mqtt_tls_ca_certs", "") or None
+        client.tls_set(ca_certs=ca_certs)
+        if getattr(config, "mqtt_tls_insecure", False):
+            client.tls_insecure_set(True)
+
+
 def create_mqtt_client():
 
     def on_log(client, userdata, level, buf):
@@ -619,8 +1023,9 @@ def create_mqtt_client():
             print("Error: Unable to connect to MQTT broker, return code:", rc)
 
 
-    client = paho.Client(client_id="rpi-mqtt-monitor-" + hostname + str(int(time.time())))
+    client = paho.Client(client_id="rpi-mqtt-monitor-" + hostname + str(int(time.time())), transport=mqtt_transport())
     client.username_pw_set(config.mqtt_user, config.mqtt_password)
+    configure_mqtt_connection(client)
     client.on_log = on_log
     client.on_connect = on_connect
     # Set a short socket timeout to avoid hanging if MQTT server is unreachable
@@ -654,8 +1059,14 @@ def publish_update_status_to_mqtt(git_update, apt_updates):
     if client is None:
         print("Error: Unable to connect to MQTT broker")
         return
+    try:
+        _publish_update_status_to_mqtt(client, git_update, apt_updates)
+    finally:
+        client.loop_stop()
+        client.disconnect()
 
-    client.loop_start()
+
+def _publish_update_status_to_mqtt(client, git_update, apt_updates):
     if config.git_update:
         if config.discovery_messages:
             client.publish(config.mqtt_discovery_prefix + "/binary_sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_git_update/config",
@@ -679,8 +1090,29 @@ def publish_update_status_to_mqtt(git_update, apt_updates):
         time.sleep(0.1)
         client.loop()
 
-    client.loop_stop()
-    client.disconnect()
+
+def publish_update_progress(client, in_progress, new_ver, percentage=None):
+    """Publish update progress to the update entity's state topic so Home Assistant
+    shows an 'installing' state and progress bar while the update runs.
+
+    HA's MQTT update integration reads in_progress/update_percentage from the state
+    payload (via value_template), not from the discovery config, so progress must be
+    sent here. The version fields are kept so the git_update binary_sensor and the
+    version display keep working."""
+    if not config.update:
+        return
+    try:
+        payload = {
+            "installed_ver": config.version,
+            "new_ver": new_ver,
+            "in_progress": bool(in_progress),
+            "update_percentage": percentage,
+        }
+        client.publish(
+            config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/git_update",
+            json.dumps(payload), qos=1, retain=config.retain)
+    except Exception as e:
+        print("Could not publish update progress state:", e)
 
 
 def publish_to_hass_api(monitored_values):
@@ -692,6 +1124,18 @@ def publish_to_hass_api(monitored_values):
                     state = temp
                     attributes = config_json(device + "_temp", device, True)
                     send_sensor_data_to_home_assistant(entity_id, state, attributes)
+            elif param == 'ssd_health' and isinstance(value, dict):
+                for device, metrics in value.items():
+                    for metric, mval in metrics.items():
+                        key = device + "_ssd_" + metric
+                        entity_id = f"sensor.{hostname.replace('-','_')}_{key}"
+                        attributes = config_json(key, device, True)
+                        send_sensor_data_to_home_assistant(entity_id, mval, attributes)
+            elif param == 'used_space_paths' and isinstance(value, dict):
+                for name, used in value.items():
+                    entity_id = f"sensor.{hostname.replace('-','_')}_used_space_{name}"
+                    attributes = config_json("used_space_" + name, name, True)
+                    send_sensor_data_to_home_assistant(entity_id, used, attributes)
             else:
                 entity_id = f"sensor.{hostname.replace('-','_')}_{param}"
                 state = value
@@ -711,7 +1155,11 @@ def send_sensor_data_to_home_assistant(entity_id, state, attributes):
         "state": state,
         "attributes": attributes
     }
-    response = requests.post(url, headers=headers, json=data)
+    try:
+        response = requests.post(url, headers=headers, json=data, timeout=10)
+    except requests.RequestException as e:
+        print(f"Failed to update {entity_id}: {e}")
+        return
     if response.status_code in [200, 201]:
         pass
     else:
@@ -722,9 +1170,16 @@ def publish_to_mqtt(monitored_values):
     client = create_mqtt_client()
     if client is None:
         return
+    try:
+        _publish_to_mqtt(client, monitored_values)
+    finally:
+        # always tear down the network loop/connection, even if a publish raised
+        client.loop_stop()
+        client.disconnect()
 
-    client.loop_start()
-    non_standard_values = ['restart_button', 'shutdown_button', 'display_control', 'drive_temps', 'ext_sensors']
+
+def _publish_to_mqtt(client, monitored_values):
+    non_standard_values = ['restart_button', 'shutdown_button', 'display_control', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'custom_scripts']
   # Publish standard monitored values
     for key, value in monitored_values.items():
         if key not in non_standard_values and key in config.__dict__ and config.__dict__[key]:
@@ -750,6 +1205,34 @@ def publish_to_mqtt(monitored_values):
                            config_json('display_on'), qos=config.qos)
             client.publish(config.mqtt_discovery_prefix + "/button/" + config.mqtt_topic_prefix + "/" + hostname + "_display_off/config",
                            config_json('display_off'), qos=config.qos)
+    if getattr(config, 'custom_scripts', None):
+        for script_path, icon, payload in config.custom_scripts:
+            key = "custom_script_" + re.sub(r'[^a-zA-Z0-9_-]', '_', payload)
+            if config.discovery_messages:
+                data = {
+                    "name": payload.replace('_', ' ').title(),
+                    "icon": icon,
+                    "command_topic": config.mqtt_discovery_prefix + "/update/" + hostname + "/command",
+                    "payload_press": payload,
+                    "unique_id": hostname + "_" + key,
+                    "device": build_device_info(),
+                }
+                client.publish(
+                    config.mqtt_discovery_prefix + "/button/" + config.mqtt_topic_prefix
+                    + "/" + hostname + "_" + key + "/config",
+                    json.dumps(data), qos=config.qos)
+    if "used_space_paths" in monitored_values:
+        for name, value in monitored_values["used_space_paths"].items():
+            key = "used_space_" + name
+            if config.discovery_messages:
+                client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
+                               config_json(key, name), qos=config.qos)
+            if config.use_availability:
+                client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_availability",
+                               'offline' if value is None else 'online', qos=config.qos)
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}",
+                           value, qos=config.qos, retain=config.retain)
+
     if config.drive_temps:
         for device, temp in monitored_values['drive_temps'].items():
             if config.discovery_messages:
@@ -758,6 +1241,19 @@ def publish_to_mqtt(monitored_values):
             if config.use_availability:
                 client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{device}_temp_availability", 'offline' if temp is None else 'online', qos=config.qos)
             client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + device + "_temp", temp, qos=config.qos, retain=config.retain)
+
+    if getattr(config, "ssd_health", False) and "ssd_health" in monitored_values:
+        for device, metrics in monitored_values["ssd_health"].items():
+            for metric, value in metrics.items():
+                key = device + "_ssd_" + metric
+                if config.discovery_messages:
+                    client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
+                                   config_json(key, device), qos=config.qos)
+                if config.use_availability:
+                    client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_availability",
+                                   'offline' if value is None else 'online', qos=config.qos)
+                client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}",
+                               value, qos=config.qos, retain=config.retain)
 
     if config.ext_sensors:
         # we loop through all sensors
@@ -792,9 +1288,18 @@ def publish_to_mqtt(monitored_values):
                 # humidity
                 client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_hum_status_" + item[0], item[3][1], qos=config.qos, retain=config.retain)
                 
-    status_sensor_topic = config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_status/config"
+    status_sensor_topic = config.mqtt_discovery_prefix + "/binary_sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_status/config"
     client.publish(status_sensor_topic, config_json('status'), qos=config.qos)
     client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/status", "1", qos=config.qos, retain=config.retain)
+
+    # 'sleeping' is published by the service just before suspend. Re-asserting
+    # 'awake' every cycle self-heals a late or lost message around resume.
+    if getattr(config, 'sleep_state', False):
+        if config.discovery_messages:
+            client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_sleep_state/config",
+                           config_json('sleep_state'), qos=config.qos)
+        if not system_sleeping.is_set():
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/sleep_state", "awake", qos=config.qos, retain=True)
 
     if "data_sent" in monitored_values:
         if config.discovery_messages:
@@ -818,33 +1323,34 @@ def publish_to_mqtt(monitored_values):
         time.sleep(0.1)
         client.loop()
 
-    client.loop_stop()
-    client.disconnect()
-
 
 def bulk_publish_to_mqtt(monitored_values):
     values = [monitored_values.get(key, 0) for key in [
         'cpu_load', 'cpu_temp', 'used_space', 'voltage', 'sys_clock_speed', 'swap', 'memory', 'uptime', 'uptime_seconds',
-        'wifi_signal', 'wifi_signal_dbm', 'rpi5_fan_speed', 'git_update', 'rpi_power_status', 'data_sent', 'data_received'
+        'wifi_signal', 'wifi_signal_dbm', 'rpi5_fan_speed', 'git_update', 'rpi_power_status', 'data_sent', 'data_received',
+        'intel_gpu_render', 'intel_gpu_video', 'intel_gpu_freq', 'intel_gpu_power',
+        'local_ipv4', 'local_ipv6', 'external_ipv4', 'external_ipv6'
     ]]
+
+    values.extend(monitored_values.get('used_space_paths', {}).values())
 
     ext_sensors = monitored_values.get('ext_sensors', [])
     values.extend(sensor[3] for sensor in ext_sensors)
-    values_str = ', '.join(map(str, values))
+    values_str = ', '.join('' if v is None else str(v) for v in values)
 
     client = create_mqtt_client()
     if client is None:
         return
 
-    client.loop_start()
-    client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname, values_str, qos=config.qos, retain=config.retain)
+    try:
+        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname, values_str, qos=config.qos, retain=config.retain)
 
-    while len(client._out_messages) > 0:
-        time.sleep(0.1)
-        client.loop()
-
-    client.loop_stop()
-    client.disconnect()
+        while len(client._out_messages) > 0:
+            time.sleep(0.1)
+            client.loop()
+    finally:
+        client.loop_stop()
+        client.disconnect()
 
 
 def parse_arguments():
@@ -858,8 +1364,15 @@ def parse_arguments():
     parser.add_argument('-v', '--version',  action='store_true',  help='display installed version and exit', default=False)
     parser.add_argument('-u', '--update',   action='store_true',  help='update script and config then exit', default=False)
     parser.add_argument('-w', '--hass_wake', action='store_true', help='display Home assistant wake on lan configuration', default=False)
+    parser.add_argument('-c', '--config', action='store_true', help='open the interactive TUI configurator and exit', default=False)
     parser.add_argument('--uninstall', action='store_true', help='uninstall rpi-mqtt-monitor and remove all related files')
     args = parser.parse_args()
+
+    if args.config:
+        import configurator
+        configurator.run(os.path.join(script_dir, 'config.py'),
+                         os.path.join(script_dir, 'config.py.example'))
+        exit()
 
     if args.update:
         version = update.check_git_version_remote(script_dir).strip()
@@ -897,6 +1410,208 @@ def parse_arguments():
     return args
 
 
+def _parse_intel_gpu_json(out):
+    """Parse intel_gpu_top -J output into the most recent sample dict, or None."""
+    out = (out or "").strip()
+    if not out:
+        return None
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        # -J streams concatenated objects / an unterminated array when interrupted.
+        # Extract the LAST complete top-level {...} object (most recent sample).
+        last, depth, start = None, 0, None
+        for i, ch in enumerate(out):
+            if ch == '{':
+                if depth == 0:
+                    start = i
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0 and start is not None:
+                    last = out[start:i + 1]
+        if last is None:
+            return None
+        try:
+            data = json.loads(last)
+        except json.JSONDecodeError:
+            return None
+    if isinstance(data, list):
+        data = data[-1] if data else {}
+    return data if isinstance(data, dict) else None
+
+
+def get_intel_gpu_stats():
+    """Return intel_gpu_top's latest JSON sample, or None on failure.
+    Needs root: works under the systemd service; under cron `sudo -n` fails fast
+    (non-interactive) so the cycle is not blocked waiting for a password.
+
+    Fast path uses `-n 1` (print one sample and exit). Older intel-gpu-tools lack
+    `-n`; for those, fall back to running without it, bounding the run with the
+    `timeout` command (SIGINT, like Ctrl-C) and parsing the streamed sample."""
+    # Fast path: modern intel_gpu_top prints one sample and exits immediately.
+    try:
+        out = subprocess.run(
+            ["sudo", "-n", "intel_gpu_top", "-s", "0", "-n", "1", "-J"],
+            capture_output=True, text=True, timeout=10).stdout
+        data = _parse_intel_gpu_json(out)
+        if data:
+            return data
+    except Exception:
+        pass
+    # Fallback for older versions without `-n`: run its loop and stop via `timeout`.
+    try:
+        out = subprocess.run(
+            ["sudo", "-n", "timeout", "--signal=INT", "2",
+             "intel_gpu_top", "-s", "500", "-J"],
+            capture_output=True, text=True, timeout=10).stdout
+        return _parse_intel_gpu_json(out)
+    except Exception:
+        return None
+
+
+def _intel_gpu_engine_busy(gpu, prefix):
+    """Max busy% across intel_gpu_top engines whose name starts with prefix
+    ("Render" -> Render/3D, "Video" -> Video + VideoEnhance)."""
+    engines = gpu.get("engines", {}) if isinstance(gpu, dict) else {}
+    vals = [e.get("busy", 0) for name, e in engines.items()
+            if name.startswith(prefix) and isinstance(e, dict)]
+    if not vals:
+        return None if config.use_availability else 0
+    return round(max(vals), 1)
+
+
+def _intel_gpu_value(gpu, path, ndigits, fallback_path=None):
+    """Pull a nested numeric from the intel_gpu_top JSON (e.g. ["frequency","actual"]),
+    optionally falling back to another path."""
+    for p in (path, fallback_path):
+        if not p:
+            continue
+        node = gpu
+        ok = True
+        for key in p:
+            if isinstance(node, dict) and key in node:
+                node = node[key]
+            else:
+                ok = False
+                break
+        if ok and isinstance(node, (int, float)):
+            return round(node, ndigits)
+    return None if config.use_availability else 0
+
+
+def get_nvidia_gpu_stats():
+    """Read NVIDIA GPU stats via pynvml (nvidia-ml-py). No root required.
+    Returns a dict of metric->value, or None if pynvml/the driver is unavailable so the
+    monitor degrades gracefully on non-NVIDIA hosts."""
+    pynvml = None
+    try:
+        import pynvml
+        pynvml.nvmlInit()
+        handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+        util = pynvml.nvmlDeviceGetUtilizationRates(handle)
+        mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+        stats = {
+            "util": round(util.gpu, 1),
+            "mem": round(mem.used / mem.total * 100, 1) if mem.total else 0,
+            "freq": pynvml.nvmlDeviceGetClockInfo(handle, pynvml.NVML_CLOCK_SM),
+            "power": round(pynvml.nvmlDeviceGetPowerUsage(handle) / 1000, 2),
+            "temp": pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU),
+        }
+        return stats
+    except Exception:
+        return None
+    finally:
+        try:
+            if pynvml is not None:
+                pynvml.nvmlShutdown()
+        except Exception:
+            pass
+
+
+def _read_sysfs_num(path, scale=1, ndigits=0):
+    """Read a single number from a sysfs file, apply scale, and round.
+    Returns None on any failure so callers can fall back to availability handling."""
+    try:
+        with open(path) as f:
+            value = float(f.read().strip()) * scale
+        return round(value, ndigits) if ndigits else int(value)
+    except Exception:
+        return None
+
+
+def _read_cpu_voltage_hwmon():
+    """CPU core voltage (V) from hwmon Super-I/O sensors on non-Pi hardware.
+    Scans /sys/class/hwmon/*/in*_input and picks the input whose *_label looks
+    like a CPU core rail (Vcore / CPU). Returns None if none is exposed."""
+    try:
+        for hwmon in sorted(glob.glob('/sys/class/hwmon/hwmon*')):
+            for inp in sorted(glob.glob(os.path.join(hwmon, 'in*_input'))):
+                label_path = inp[:-len('_input')] + '_label'
+                try:
+                    with open(label_path) as f:
+                        label = f.read().strip().lower()
+                except Exception:
+                    continue
+                if 'vcore' in label or 'cpu' in label:
+                    return _read_sysfs_num(inp, 1e-3, 3)  # mV -> V
+    except Exception:
+        pass
+    return None
+
+
+def _amd_gpu_device():
+    """Return the /sys/class/drm/cardN/device path of the first amdgpu card, or None."""
+    try:
+        for card in sorted(glob.glob("/sys/class/drm/card[0-9]*/device")):
+            driver = os.path.join(card, "driver")
+            if os.path.islink(driver) and os.path.basename(os.readlink(driver)) == "amdgpu":
+                return card
+    except Exception:
+        pass
+    return None
+
+
+def get_amd_gpu_stats():
+    """Read AMD GPU stats from sysfs (in-kernel amdgpu driver). No tools, no root.
+    Returns a dict of metric->value, or None if no amdgpu card is present."""
+    device = _amd_gpu_device()
+    if not device:
+        return None
+    try:
+        hwmons = glob.glob(os.path.join(device, "hwmon", "hwmon*"))
+        hwmon = hwmons[0] if hwmons else None
+        freq = _read_sysfs_num(os.path.join(hwmon, "freq1_input"), 1e-6, 0) if hwmon else None
+        if freq is None:
+            freq = _amd_pp_dpm_sclk(os.path.join(device, "pp_dpm_sclk"))
+        return {
+            "util": _read_sysfs_num(os.path.join(device, "gpu_busy_percent")),
+            "mem": _read_sysfs_num(os.path.join(device, "mem_busy_percent")),
+            "freq": freq,
+            "power": _read_sysfs_num(os.path.join(hwmon, "power1_average"), 1e-6, 2) if hwmon else None,
+            "temp": _read_sysfs_num(os.path.join(hwmon, "temp1_input"), 1e-3, 1) if hwmon else None,
+        }
+    except Exception:
+        return None
+
+
+def _amd_pp_dpm_sclk(path):
+    """Parse the active core-clock (marked with '*') from pp_dpm_sclk, e.g. '1: 800Mhz *'.
+    The leading 'N:' is the DPM index, so read the digits from the token carrying the unit."""
+    try:
+        with open(path) as f:
+            for line in f:
+                if "*" in line:
+                    for token in line.split():
+                        if "hz" in token.lower():
+                            digits = "".join(c for c in token if c.isdigit())
+                            if digits:
+                                return int(digits)
+    except Exception:
+        pass
+    return None
+
+
 def collect_monitored_values():
     monitored_values = {}
 
@@ -906,6 +1621,12 @@ def collect_monitored_values():
         monitored_values["cpu_temp"] = check_cpu_temp()
     if config.used_space:
         monitored_values["used_space"] = check_used_space(config.used_space_path)
+    extra_space = {}
+    for entry in getattr(config, "used_space_paths", []) or []:
+        slug = _slugify(entry.get("name") or entry.get("path"))
+        extra_space[slug] = check_used_space(entry["path"])
+    if extra_space:
+        monitored_values["used_space_paths"] = extra_space
     if config.voltage:
         monitored_values["voltage"] = check_voltage()
     if config.sys_clock_speed:
@@ -924,8 +1645,18 @@ def collect_monitored_values():
         monitored_values["wifi_signal_dbm"] = check_wifi_signal('dbm')
     if config.rpi5_fan_speed:
         monitored_values["rpi5_fan_speed"] = check_rpi5_fan_speed()
+    if getattr(config, "local_ipv4", False):
+        monitored_values["local_ipv4"] = get_network_ip()
+    if getattr(config, "local_ipv6", False):
+        monitored_values["local_ipv6"] = get_local_ipv6()
+    if getattr(config, "external_ipv4", False):
+        monitored_values["external_ipv4"] = get_external_ip(4)
+    if getattr(config, "external_ipv6", False):
+        monitored_values["external_ipv6"] = get_external_ip(6)
     if config.drive_temps:
         monitored_values["drive_temps"] = check_all_drive_temps()
+    if getattr(config, "ssd_health", False):
+        monitored_values["ssd_health"] = check_all_ssd_health()
     if config.rpi_power_status:
         monitored_values["rpi_power_status"] = check_rpi_power_status()
     if config.ext_sensors:
@@ -934,6 +1665,46 @@ def collect_monitored_values():
         data_sent, data_received = get_network_data()
         monitored_values["data_sent"] = data_sent
         monitored_values["data_received"] = data_received
+    if getattr(config, "ups_status", False) or \
+       getattr(config, "ups_bcharge", False) or \
+       getattr(config, "ups_timeleft", False):
+
+        ups = check_apcups()
+
+        if ups:
+            if getattr(config, "ups_status", False):
+                monitored_values["ups_status"] = ups["ups_status"]
+
+            if getattr(config, "ups_bcharge", False):
+                monitored_values["ups_bcharge"] = ups["ups_bcharge"]
+
+            if getattr(config, "ups_timeleft", False):
+                monitored_values["ups_timeleft"] = ups["ups_timeleft"]
+    if (getattr(config, "intel_gpu_render", False) or getattr(config, "intel_gpu_video", False)
+            or getattr(config, "intel_gpu_freq", False) or getattr(config, "intel_gpu_power", False)):
+        gpu = get_intel_gpu_stats() or {}
+        if getattr(config, "intel_gpu_render", False):
+            monitored_values["intel_gpu_render"] = _intel_gpu_engine_busy(gpu, "Render")
+        if getattr(config, "intel_gpu_video", False):
+            monitored_values["intel_gpu_video"] = _intel_gpu_engine_busy(gpu, "Video")
+        if getattr(config, "intel_gpu_freq", False):
+            monitored_values["intel_gpu_freq"] = _intel_gpu_value(gpu, ["frequency", "actual"], 0)
+        if getattr(config, "intel_gpu_power", False):
+            monitored_values["intel_gpu_power"] = _intel_gpu_value(gpu, ["power", "GPU"], 2, ["power", "Package"])
+    nvidia_keys = ["util", "mem", "freq", "power", "temp"]
+    if any(getattr(config, "nvidia_gpu_" + k, False) for k in nvidia_keys):
+        gpu = get_nvidia_gpu_stats() or {}
+        for k in nvidia_keys:
+            if getattr(config, "nvidia_gpu_" + k, False):
+                value = gpu.get(k)
+                monitored_values["nvidia_gpu_" + k] = value if value is not None else (None if config.use_availability else 0)
+    amd_keys = ["util", "mem", "freq", "power", "temp"]
+    if any(getattr(config, "amd_gpu_" + k, False) for k in amd_keys):
+        gpu = get_amd_gpu_stats() or {}
+        for k in amd_keys:
+            if getattr(config, "amd_gpu_" + k, False):
+                value = gpu.get(k)
+                monitored_values["amd_gpu_" + k] = value if value is not None else (None if config.use_availability else 0)
 
     return monitored_values
 
@@ -946,7 +1717,13 @@ def get_network_data():
 
 
 def gather_and_send_info():
-    while not stop_event.is_set():       
+    while not stop_event.is_set():
+        refresh_event.clear()
+        if system_sleeping.is_set():
+            # Suspending: don't publish (it would flip status back to online).
+            # resume_publishing() sets refresh_event once reconnected after resume.
+            refresh_event.wait(1)
+            continue
         monitored_values = collect_monitored_values()
 
         if hasattr(config, 'random_delay'):
@@ -990,8 +1767,9 @@ def gather_and_send_info():
         if not args.service:
             break
         # Break the sleep into 1-second intervals and check stop_event after each interval
+        # refresh_event cuts the wait short, e.g. to send fresh values after resume.
         for _ in range(config.service_sleep_time):
-            if stop_event.is_set():
+            if stop_event.is_set() or refresh_event.is_set():
                 break
             time.sleep(1)
 
@@ -999,7 +1777,9 @@ def gather_and_send_info():
 def update_status():
     while not stop_event.is_set():
         git_update = check_git_update(script_dir)
-        apt_updates = get_apt_updates()
+        # only run `sudo apt update` when the feature is enabled; otherwise it
+        # fires every update_check_interval and can trigger sudo mail to root
+        apt_updates = get_apt_updates() if config.apt_updates else None
         publish_update_status_to_mqtt(git_update, apt_updates)
         stop_event.wait(config.update_check_interval)
         if stop_event.is_set():
@@ -1024,13 +1804,147 @@ def uninstall_script():
         print(f"Unexpected error: {e}")
 
 
+_ddcutil_display_cache = None
+
+
+def _ddcutil_displays():
+    """Return the DDC display indexes reported by `ddcutil detect`, cached after
+    the first call because detection is slow (~1-2s). Falls back to [1]."""
+    global _ddcutil_display_cache
+    if _ddcutil_display_cache is not None:
+        return _ddcutil_display_cache
+    displays = []
+    try:
+        out = subprocess.run(["ddcutil", "detect", "--brief"],
+                             capture_output=True, text=True, timeout=30).stdout
+        for line in out.splitlines():
+            line = line.strip()
+            if line.startswith("Display "):
+                try:
+                    displays.append(int(line.split()[1]))
+                except (IndexError, ValueError):
+                    pass
+    except Exception as e:
+        print("ddcutil detect failed:", e)
+    _ddcutil_display_cache = displays or [1]
+    return _ddcutil_display_cache
+
+
+def set_display_power(turn_on):
+    """Turn attached display(s) on/off across X11, wlroots-Wayland, Raspberry Pi
+    and GNOME/generic Wayland (DDC/CI). Logs which backend ran."""
+    state = "on" if turn_on else "off"
+
+    # 1. Explicit user override always wins (empty string = auto-detect)
+    override = getattr(config, "display_{}_command".format(state), "")
+    if override:
+        rc = os.system(override)
+        print("display {}: custom command rc={}".format(state, rc))
+        return
+
+    session = os.environ.get("XDG_SESSION_TYPE", "")
+
+    # 2a. X11 -> legacy xset DPMS (keep su -l for service-as-root setups)
+    if session == "x11" or (session != "wayland" and os.environ.get("DISPLAY") and shutil.which("xset")):
+        os.system('su -l {} -c "xset -display :0 dpms force {}"'.format(config.os_user, state))
+        print("display {}: xset/DPMS (X11)".format(state))
+        return
+
+    # 2b. wlroots Wayland (Pi labwc/wayfire, sway) -> wlr-randr per connected output
+    if shutil.which("wlr-randr"):
+        env = os.environ.copy()
+        env.setdefault("WAYLAND_DISPLAY", "wayland-0")
+        if "XDG_RUNTIME_DIR" not in env:
+            # When the service runs as root, getuid() is 0 -> /run/user/0, which is not
+            # the graphical session. Resolve os_user's uid so we point at /run/user/<uid>.
+            uid = os.getuid()
+            if uid == 0 and getattr(config, "os_user", ""):
+                try:
+                    import pwd
+                    uid = pwd.getpwnam(config.os_user).pw_uid
+                except Exception:
+                    pass
+            env["XDG_RUNTIME_DIR"] = "/run/user/{}".format(uid)
+        try:
+            listing = subprocess.run(["wlr-randr"], capture_output=True, text=True,
+                                     env=env, timeout=15).stdout
+            outputs = [ln.split()[0] for ln in listing.splitlines()
+                       if ln and not ln[0].isspace()]
+            for out in outputs:
+                subprocess.run(["wlr-randr", "--output", out,
+                                "--on" if turn_on else "--off"], env=env, timeout=15)
+            print("display {}: wlr-randr ({} output(s))".format(state, len(outputs)))
+        except Exception as e:
+            print("display {}: wlr-randr failed: {}".format(state, e))
+        return
+
+    # 2c. Raspberry Pi -> vcgencmd
+    if shutil.which("vcgencmd"):
+        os.system("vcgencmd display_power {}".format(1 if turn_on else 0))
+        print("display {}: vcgencmd".format(state))
+        return
+
+    # 2d. GNOME / generic Wayland -> ddcutil DDC/CI (d6 = power mode: 01 on,
+    #     04 off -- DPM Off keeps the DDC bus alive so we can power back on;
+    #     05/hard-off can leave the monitor unreachable until a physical button press)
+    if shutil.which("ddcutil"):
+        val = "01" if turn_on else "04"
+        for disp in _ddcutil_displays():
+            os.system("ddcutil --display {} setvcp d6 {}".format(disp, val))
+        print("display {}: ddcutil DDC/CI".format(state))
+        return
+
+    print("display {}: no supported backend (install ddcutil or set "
+          "display_{}_command in config.py)".format(state, state))
+
+
+def run_custom_script(script_path):
+    def _run():
+        try:
+            timeout = getattr(config, 'custom_script_timeout', 300)
+            result = subprocess.run([script_path], capture_output=True,
+                                    text=True, timeout=timeout)
+            print("Custom script {} finished rc={}".format(script_path, result.returncode))
+            if result.returncode != 0 and result.stderr:
+                print("stderr: " + result.stderr.strip())
+        except Exception as e:
+            print("Error running custom script {}: {}".format(script_path, e))
+    threading.Thread(target=_run, daemon=True).start()
+
+
 def on_message(client, userdata, msg):
     global exit_flag, thread1, thread2
-    print("Received message: ", msg.payload.decode())
-    if msg.payload.decode() == "install":
+    command = msg.payload.decode()
+    print("Received message: ", command)
+
+    # Map each command to the config flag that must be enabled for it to run,
+    # so a stray or retained payload can't trigger a control the user disabled.
+    command_gates = {
+        "install": "update",
+        "restart": "restart_button",
+        "shutdown": "shutdown_button",
+        "display_on": "display_control",
+        "display_off": "display_control",
+    }
+    if command in command_gates and not getattr(config, command_gates[command], False):
+        print("Ignored '{}': {} is disabled in config.".format(command, command_gates[command]))
+        return
+
+    if command == "install":
         def update_and_exit():
             version = update.check_git_version_remote(script_dir).strip()
-            update.do_update(script_dir, version, git_update=True, config_update=True)
+            publish_update_progress(client, True, version, 0)
+
+            def report(pct):
+                publish_update_progress(client, True, version, pct)
+
+            success = update.do_update(script_dir, version, git_update=True,
+                                       config_update=True, progress_cb=report)
+            if not success:
+                print("Update failed; keeping service running on current version.")
+                publish_update_progress(client, False, version, None)
+                return
+            publish_update_progress(client, True, version, 100)
             print("Update completed. Stopping MQTT client loop...")
             client.loop_stop()  # Stop the MQTT client loop
             print("Setting exit flag...")
@@ -1044,21 +1958,133 @@ def on_message(client, userdata, msg):
 
         update_thread = threading.Thread(target=update_and_exit)
         update_thread.start()
-    elif msg.payload.decode() == "restart":
-        print("Restarting the system...")
-        os.system("sudo reboot")
-    elif msg.payload.decode() == "shutdown":
-        print("Shutting down the system...")
-        os.system("sudo shutdown now")
-    elif msg.payload.decode() == "display_off":
+    elif command in ("restart", "shutdown"):
+        # systemctl reboot/poweroff honor logind "block" inhibitors (GNOME always holds
+        # a session shutdown lock on Ubuntu Desktop), so plain `reboot`/`shutdown` are
+        # silently refused with "Operation denied due to active block inhibitor".
+        # -i / --ignore-inhibitors bypasses them; root is allowed to do this.
+        action = "reboot" if command == "restart" else "poweroff"
+        print("Restarting the system..." if command == "restart" else "Shutting down the system...")
+        result = subprocess.run(["sudo", "systemctl", action, "-i"],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            print("System {} failed (rc={}): {}".format(
+                action, result.returncode, result.stderr.strip()))
+    elif command == "display_off":
         print("Turn off display")
-        os.system('su -l {} -c "xset -display :0 dpms force off"'.format(config.os_user))
-    elif msg.payload.decode() == "display_on":
+        set_display_power(False)
+    elif command == "display_on":
         print("Turn on display")
-        os.system('su -l {} -c "xset -display :0 dpms force on"'.format(config.os_user))
+        set_display_power(True)
+    else:
+        scripts = {entry[2]: entry[0] for entry in (getattr(config, 'custom_scripts', None) or [])}
+        if command in scripts:
+            print("Running custom script for payload: " + command)
+            run_custom_script(scripts[command])
+
+def service_topics():
+    """(command_topic, status_topic, sleep_state_topic) for the service client."""
+    base = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname
+    command_topic = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
+    return command_topic, base + "/status", base + "/sleep_state"
+
+
+def start_service_client():
+    """Create, connect and start the long-lived MQTT client used by --service
+    (listens for commands, owns the status last will)."""
+    command_topic, status_topic, sleep_topic = service_topics()
+
+    def on_service_connect(client, userdata, flags, rc):
+        # Re-subscribe on every (re)connect: paho does not restore
+        # subscriptions automatically after an auto-reconnect, so without
+        # this the command buttons silently stop working after a broker
+        # restart or network blip.
+        if rc != 0:
+            print("Error: Unable to connect to MQTT broker, return code:", rc)
+            return
+        client.subscribe(command_topic)
+        client.publish(status_topic, "1", qos=config.qos, retain=config.retain)
+        if getattr(config, 'sleep_state', False):
+            client.publish(sleep_topic, "awake", qos=1, retain=True)
+            if system_sleeping.is_set():
+                print("Sleep state: reconnected after resume, published 'awake'")
+                resume_publishing()
+        print("Listening to topic : " + command_topic)
+
+    client = paho.Client(transport=mqtt_transport())
+    client.username_pw_set(config.mqtt_user, config.mqtt_password)
+    configure_mqtt_connection(client)
+    client.on_message = on_message
+    client.on_connect = on_service_connect
+    if getattr(config, 'sleep_state', False):
+        # Reconnect quickly once the network comes back after resume.
+        client.reconnect_delay_set(min_delay=1, max_delay=30)
+    # set will_set to send a message when the client disconnects
+    client.will_set(status_topic, "0", qos=config.qos, retain=config.retain)
+    # connect_async + loop_start so the service keeps retrying if the
+    # broker is not yet reachable at boot (covered by systemd Restart too).
+    client.connect_async(config.mqtt_host, int(config.mqtt_port))
+    client.loop_start()
+    return client
+
+
+def resume_publishing():
+    """Leave the post-suspend state and trigger an immediate sensor refresh."""
+    if system_sleeping.is_set():
+        system_sleeping.clear()
+        refresh_event.set()
+
+
+def on_system_sleep():
+    """Called (with logind's delay lock held) just before suspend/hibernate."""
+    system_sleeping.set()
+    _, status_topic, sleep_topic = service_topics()
+    old = client
+    if old.is_connected():
+        infos = [old.publish(sleep_topic, "sleeping", qos=1, retain=True),
+                 old.publish(status_topic, "0", qos=1, retain=config.retain)]
+        deadline = time.monotonic() + 3
+        for info in infos:
+            try:
+                info.wait_for_publish(timeout=max(0.1, deadline - time.monotonic()))
+            except (RuntimeError, ValueError):
+                pass
+        if all(info.is_published() for info in infos):
+            print("Sleep state: published 'sleeping'")
+        else:
+            print("Sleep state: broker did not confirm 'sleeping' (network already down?)")
+    else:
+        print("Sleep state: MQTT not connected, could not publish 'sleeping'")
+    # Clean disconnect: no dead session left on the broker while we sleep, and
+    # this client will not auto-reconnect. A fresh client is created on wake so
+    # that any unconfirmed 'sleeping' message is never resent after 'awake'.
+    old.disconnect()
+
+
+def on_system_wake():
+    """Called after resume: reconnect with a fresh client, which publishes
+    'awake' and triggers a sensor refresh once connected."""
+    global client
+    old = client
+    client = start_service_client()
+    # Reap the old client's network thread in the background (it exits on its own
+    # after the disconnect; never block the D-Bus thread on it).
+    threading.Thread(target=old.loop_stop, daemon=True).start()
+    # Fallback: resume normal publishing even if MQTT stays unreachable.
+    fallback = threading.Timer(60, resume_publishing)
+    fallback.daemon = True
+    fallback.start()
+
 
 exit_flag = False
+thread1 = None
+thread2 = None
+client = None
 stop_event = threading.Event()
+# Set while the system is suspending/suspended (sleep_state feature).
+system_sleeping = threading.Event()
+# Set to make gather_and_send_info() publish now instead of waiting.
+refresh_event = threading.Event()
 script_dir = os.path.dirname(os.path.realpath(__file__))
 # get device host name - used in mqtt topic
 # and adhere to the allowed character set
@@ -1076,21 +2102,15 @@ if __name__ == '__main__':
 
     if args.service:
         if not args.hass_api:
-            client = paho.Client()
-            client.username_pw_set(config.mqtt_user, config.mqtt_password)
-            client.on_message = on_message
-            # set will_set to send a message when the client disconnects
-            client.will_set(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/status", "0", qos=config.qos, retain=config.retain)
-            try:
-                client.connect(config.mqtt_host, int(config.mqtt_port))
-            except Exception as e:
-                print("Error connecting to MQTT broker:", e)
-                sys.exit(1)
+            client = start_service_client()
 
-            client.subscribe(config.mqtt_discovery_prefix + "/update/" + hostname + "/command")
-            print("Listening to topic : " + config.mqtt_discovery_prefix + "/update/" + hostname + "/command")
-            client.loop_start()
-
+            if getattr(config, 'sleep_state', False):
+                import sleep_monitor
+                monitor = sleep_monitor.SleepMonitor(on_system_sleep, on_system_wake, stop_event)
+                thread3 = threading.Thread(target=monitor.run, daemon=True)
+                thread3.start()
+        elif getattr(config, 'sleep_state', False):
+            print("Sleep state: only supported with MQTT, not the Home Assistant API; ignoring.")
 
         thread1 = threading.Thread(target=gather_and_send_info)
         thread1.daemon = True  # Set thread1 as a daemon thread
@@ -1107,7 +2127,8 @@ if __name__ == '__main__':
                 time.sleep(1)  # Check the exit flag every second
         except KeyboardInterrupt:
             print(" Ctrl+C pressed. Setting exit flag...")
-            client.loop_stop()
+            if not args.hass_api:
+                client.loop_stop()
             exit_flag = True
             stop_event.set()  # Signal the threads to stop
             sys.exit(0)  # Exit the script
