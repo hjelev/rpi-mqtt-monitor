@@ -142,6 +142,11 @@ ups_timeleft = False
 #     {'name': 'Data', 'path': '/mnt/data'},
 # ]
 
+# Also publish free space and total size (GiB) for every monitored disk above:
+# disk_free/disk_total for used_space_path and disk_free_<name>/disk_total_<name>
+# for each used_space_paths entry. Useful for automations on absolute free space.
+used_space_details = False
+
 # LAN throughput tests with iperf3 (sensor in Mbit/s per target). Needs iperf3 on this
 # host and an iperf3 server on each target (e.g. `sudo apt install iperf3`, then run
 # `iperf3 -s` as a service there, such as on your Home Assistant host).

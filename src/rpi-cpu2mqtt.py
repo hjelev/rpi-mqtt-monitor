@@ -83,6 +83,20 @@ def check_used_space(path):
         return None if config.use_availability else 0
 
 
+def check_disk_size(path):
+    """Return (free_gib, total_gib) for the filesystem holding `path`, matching df's
+    Avail and Size columns (free excludes root-reserved blocks). On error both are
+    None, or 0 when availability is off."""
+    try:
+        st = os.statvfs(path)
+        gib = 1024 ** 3
+        return (round(st.f_bavail * st.f_frsize / gib, 2),
+                round(st.f_blocks * st.f_frsize / gib, 2))
+    except Exception:
+        fail = None if config.use_availability else 0
+        return fail, fail
+
+
 def check_cpu_load():
     return psutil.cpu_percent(interval=1)
 
@@ -730,6 +744,16 @@ def print_measured_values(monitored_values):
         except (TypeError, ValueError):
             return f"{value}{unit}"
 
+    def _disk_size_text(details, suffix):
+        """'  12.3/58.4 GiB free' for one disk (TiB from 1024 GiB up), or ''."""
+        free, total = details.get("disk_free" + suffix), details.get("disk_total" + suffix)
+        if not isinstance(free, (int, float)) or not isinstance(total, (int, float)) or not total:
+            return ''
+        unit = "GiB"
+        if total >= 1024:
+            free, total, unit = free / 1024, total / 1024, "TiB"
+        return f"  {GRAY}{free:.1f}/{total:.1f} {unit} free{R}"
+
     def _ctemp(value, warn=65, crit=80):
         try:
             v = float(value)
@@ -767,11 +791,13 @@ def print_measured_values(monitored_values):
         ("swap",        "Swap",        "%",   50, 80),
         ("wifi_signal", "WiFi Signal", "%",   None, None),
     ]
+    details = monitored_values.get("disk_details") or {}
     for key, label, unit, warn, crit in bar_metrics:
         if key in monitored_values:
             v = monitored_values[key]
             w, c = (warn or 70), (crit or 90)
-            lines.append(_row(label, f"{_bar(v, warn=w, crit=c)}  {_cpct(v, unit, w, c)}"))
+            extra = _disk_size_text(details, "") if key == "used_space" else ""
+            lines.append(_row(label, f"{_bar(v, warn=w, crit=c)}  {_cpct(v, unit, w, c)}{extra}"))
 
     if "cpu_temp" in monitored_values:
         lines.append(_row("CPU Temp", _ctemp(monitored_values["cpu_temp"])))
@@ -821,7 +847,8 @@ def print_measured_values(monitored_values):
     if "used_space_paths" in monitored_values:
         for name, used in (monitored_values["used_space_paths"] or {}).items():
             lines.append(_row(f"{name.replace('_',' ').title()} Disk",
-                              f"{_bar(used, warn=70, crit=90)}  {_cpct(used, '%', 70, 90)}"))
+                              f"{_bar(used, warn=70, crit=90)}  {_cpct(used, '%', 70, 90)}"
+                              f"{_disk_size_text(details, '_' + name)}"))
 
     if "iperf3" in monitored_values:
         for name, mbps in (monitored_values["iperf3"] or {}).items():
@@ -927,6 +954,11 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "hass:thermometer", get_translation("cpu_temperature"), "°C", "temperature", "measurement")
     elif what_config == "used_space":
         add_common_attributes(data, "mdi:harddisk", get_translation("disk_usage"), "%", None, "measurement")
+    elif what_config.startswith(("disk_free", "disk_total")):
+        kind = "disk_free" if what_config.startswith("disk_free") else "disk_total"
+        prefix = "" if device == "0" else device.replace('_', ' ').title() + " "
+        add_common_attributes(data, "mdi:harddisk", prefix + get_translation(kind),
+                              "GiB", "data_size", "measurement")
     elif what_config.startswith("used_space_"):
         add_common_attributes(data, "mdi:harddisk",
                               device.replace('_', ' ').title() + " " + get_translation("disk_usage"),
@@ -1245,6 +1277,14 @@ def publish_update_progress(client, in_progress, new_ver, percentage=None):
         print("Could not publish update progress state:", e)
 
 
+def _disk_detail_name(key):
+    """'disk_free_home' -> 'home'; '0' for the main disk (disk_free/disk_total)."""
+    for prefix in ("disk_free_", "disk_total_"):
+        if key.startswith(prefix):
+            return key[len(prefix):]
+    return "0"
+
+
 def publish_to_hass_api(monitored_values):
     for param, value in monitored_values.items():
         if value:
@@ -1266,6 +1306,13 @@ def publish_to_hass_api(monitored_values):
                     entity_id = f"sensor.{hostname.replace('-','_')}_used_space_{name}"
                     attributes = config_json("used_space_" + name, name, True)
                     send_sensor_data_to_home_assistant(entity_id, used, attributes)
+            elif param == 'disk_details' and isinstance(value, dict):
+                for key, size in value.items():
+                    if size is None:
+                        continue
+                    entity_id = f"sensor.{hostname.replace('-','_')}_{key}"
+                    attributes = config_json(key, _disk_detail_name(key), True)
+                    send_sensor_data_to_home_assistant(entity_id, size, attributes)
             elif param == 'iperf3' and isinstance(value, dict):
                 for name, mbps in value.items():
                     if mbps is None:
@@ -1316,7 +1363,7 @@ def publish_to_mqtt(monitored_values):
 
 
 def _publish_to_mqtt(client, monitored_values):
-    non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'iperf3', 'custom_scripts']
+    non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'disk_details', 'iperf3', 'custom_scripts']
   # Publish standard monitored values
     for key, value in monitored_values.items():
         if key not in non_standard_values and key in config.__dict__ and config.__dict__[key]:
@@ -1372,6 +1419,17 @@ def _publish_to_mqtt(client, monitored_values):
             if config.discovery_messages:
                 client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
                                config_json(key, name), qos=config.qos)
+            if config.use_availability:
+                client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_availability",
+                               'offline' if value is None else 'online', qos=config.qos)
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}",
+                           value, qos=config.qos, retain=config.retain)
+
+    if "disk_details" in monitored_values:
+        for key, value in monitored_values["disk_details"].items():
+            if config.discovery_messages:
+                client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
+                               config_json(key, _disk_detail_name(key)), qos=config.qos)
             if config.use_availability:
                 client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_availability",
                                'offline' if value is None else 'online', qos=config.qos)
@@ -1499,6 +1557,7 @@ def bulk_publish_to_mqtt(monitored_values):
     ]]
 
     values.extend(monitored_values.get('used_space_paths', {}).values())
+    values.extend(monitored_values.get('disk_details', {}).values())
     values.extend(monitored_values.get('iperf3', {}).values())
 
     ext_sensors = monitored_values.get('ext_sensors', [])
@@ -1779,6 +1838,23 @@ def _amd_pp_dpm_sclk(path):
     return None
 
 
+def collect_disk_details():
+    """Free/total GiB for every monitored disk, keyed by sensor name:
+    disk_free/disk_total for used_space_path, disk_free_<name>/disk_total_<name>
+    for each used_space_paths entry."""
+    disks = []
+    if config.used_space:
+        disks.append(("", config.used_space_path))
+    for entry in getattr(config, "used_space_paths", []) or []:
+        disks.append(("_" + _slugify(entry.get("name") or entry.get("path")), entry["path"]))
+    details = {}
+    for suffix, path in disks:
+        free, total = check_disk_size(path)
+        details["disk_free" + suffix] = free
+        details["disk_total" + suffix] = total
+    return details
+
+
 def collect_monitored_values():
     monitored_values = {}
 
@@ -1794,6 +1870,8 @@ def collect_monitored_values():
         extra_space[slug] = check_used_space(entry["path"])
     if extra_space:
         monitored_values["used_space_paths"] = extra_space
+    if getattr(config, "used_space_details", False):
+        monitored_values["disk_details"] = collect_disk_details()
     if config.voltage:
         monitored_values["voltage"] = check_voltage()
     if config.sys_clock_speed:
