@@ -177,6 +177,17 @@
         <li>Both are off by default.</li>
       </ul>
 
+      <h4>INA219 current / voltage sensor (UPS)</h4>
+      <ul>
+        <li>New <code>ina219</code> type for <code>ext_sensors</code> reads an INA219 over I²C,
+          as found on UPS boards such as the Waveshare UPS Module 3S and UPS HAT (B)/(C).</li>
+        <li>Publishes <strong>Voltage</strong>, <strong>Current</strong> and <strong>Power</strong>.
+          With <code>battery_cells</code> set it also publishes <strong>Battery</strong> (%) and a
+          <strong>Charging</strong> binary sensor.</li>
+        <li>Read-only and dependency-free: it does not reconfigure the chip, so a vendor UPS
+          script can keep running alongside it.</li>
+      </ul>
+
       <h3>⚙️ New config keys</h3>
       <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
         <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code>,

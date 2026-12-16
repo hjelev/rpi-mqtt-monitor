@@ -238,6 +238,14 @@ cpu_thermal_zone = 'cpu'
 # read external sensors for temperature, humidity, pressure etc.
 ext_sensors = False
 #ext_sensors = [["Housing", "ds18b20", "0014531448ff", -300], ["ext2", "sht21", 0, [-300, 0]]] 
+# INA219 current/voltage sensor (I2C), e.g. on a UPS board. Third value is the I2C
+# address (check with `i2cdetect -y 1`; 0 = 0x40). The optional fifth value sets:
+#   shunt_ohms (0.1), bus (1), samples (5), invert_current (False),
+#   battery_cells (0 = no battery % / charging sensors), cell_empty_v (3.0), cell_full_v (4.2),
+#   charge_threshold (0.05 A - current above this counts as charging)
+# Waveshare UPS Module 3S:
+#ext_sensors = [["UPS", "ina219", 0x41, None, {"shunt_ohms": 0.01, "battery_cells": 3}]]
+# Waveshare UPS HAT (B) (2 cells, 0x42) / UPS HAT (C) (1 cell, 0x43) use shunt_ohms 0.1
 
 # use availability, i.e. switch sensors to "unavailable" if there are issues reading them
 use_availability = False
