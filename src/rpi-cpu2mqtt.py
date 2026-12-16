@@ -1021,6 +1021,14 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:power", get_translation("system_shutdown"))
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
         data["payload_press"] = "shutdown"
+    elif what_config == "suspend_button":
+        add_common_attributes(data, "mdi:power-sleep", get_translation("system_suspend"))
+        data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
+        data["payload_press"] = "suspend"
+    elif what_config == "hibernate_button":
+        add_common_attributes(data, "mdi:snowflake", get_translation("system_hibernate"))
+        data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
+        data["payload_press"] = "hibernate"
     elif what_config == "display_on":
         add_common_attributes(data, "mdi:monitor", get_translation("monitor_on"))
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
@@ -1308,7 +1316,7 @@ def publish_to_mqtt(monitored_values):
 
 
 def _publish_to_mqtt(client, monitored_values):
-    non_standard_values = ['restart_button', 'shutdown_button', 'display_control', 'display_state', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'iperf3', 'custom_scripts']
+    non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'iperf3', 'custom_scripts']
   # Publish standard monitored values
     for key, value in monitored_values.items():
         if key not in non_standard_values and key in config.__dict__ and config.__dict__[key]:
@@ -1328,6 +1336,10 @@ def _publish_to_mqtt(client, monitored_values):
         if config.discovery_messages:
             client.publish(config.mqtt_discovery_prefix + "/button/" + config.mqtt_topic_prefix + "/" + hostname + "_shutdown/config",
                            config_json('shutdown_button'), qos=config.qos)
+    for action in ("suspend", "hibernate"):
+        if getattr(config, action + "_button", False) and config.discovery_messages:
+            client.publish(f"{config.mqtt_discovery_prefix}/button/{config.mqtt_topic_prefix}/{hostname}_{action}/config",
+                           config_json(action + "_button"), qos=config.qos)
     if config.display_control:
         if config.discovery_messages:
             client.publish(config.mqtt_discovery_prefix + "/button/" + config.mqtt_topic_prefix + "/" + hostname + "_display_on/config",
@@ -2166,6 +2178,8 @@ def on_message(client, userdata, msg):
         "install": "update",
         "restart": "restart_button",
         "shutdown": "shutdown_button",
+        "suspend": "suspend_button",
+        "hibernate": "hibernate_button",
         "display_on": "display_control",
         "display_off": "display_control",
     }
@@ -2213,6 +2227,16 @@ def on_message(client, userdata, msg):
         if result.returncode != 0:
             print("System {} failed (rc={}): {}".format(
                 action, result.returncode, result.stderr.strip()))
+    elif command in ("suspend", "hibernate"):
+        # Same as restart/shutdown: -i skips logind "block" inhibitors (the desktop's
+        # session lock would otherwise refuse it). "delay" inhibitors, like the one
+        # sleep_state holds to publish "sleeping", are still honored.
+        print("Suspending the system..." if command == "suspend" else "Hibernating the system...")
+        result = subprocess.run(["sudo", "systemctl", command, "-i"],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            print("System {} failed (rc={}): {}".format(
+                command, result.returncode, result.stderr.strip()))
     elif command in ("display_off", "display_on"):
         turn_on = command == "display_on"
         print("Turn on display" if turn_on else "Turn off display")

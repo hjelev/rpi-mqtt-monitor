@@ -187,6 +187,7 @@ All options live in `src/config.py`. Key settings:
 | `hass_host` / `hass_token` | Home Assistant API URL and long-lived token |
 | `restart_button` | Add a restart button to HA |
 | `shutdown_button` | Add a shutdown button to HA |
+| `suspend_button` / `hibernate_button` | Add suspend (sleep to RAM) / hibernate (sleep to disk) buttons to HA (see below) |
 | `display_control` | Add display on/off buttons to HA (auto-detects backend: see below) |
 | `display_on_command` / `display_off_command` | Optional custom commands for display control (override auto-detection) |
 | `display_state_command` | Optional custom command that prints `on`/`off` for the Display state sensor (overrides auto-detection) |
@@ -257,6 +258,10 @@ To bypass MQTT and push directly to the HA REST API, use the `--hass_api` flag a
 ### Wake on LAN
 
 Run `rpi-mqtt-monitor --hass_wake` to print the YAML snippet for a Home Assistant Wake-on-LAN switch preconfigured with your device's MAC address and IP.
+
+### Suspend and hibernate
+
+Set `suspend_button = True` and/or `hibernate_button = True` to add **System Suspend** and **System Hibernate** buttons next to Restart and Shutdown. They run `systemctl suspend` / `systemctl hibernate` the same way the restart and shutdown buttons run `reboot` / `poweroff`, so they need the systemd service (`--service`) and MQTT. Suspend keeps your session (open apps and browser tabs) in RAM and resumes in seconds; hibernate saves it to disk and powers off, which needs a swap partition or file at least as large as RAM and hibernation set up in the OS (`busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate` should print `"yes"`). Wake the machine with Wake on LAN (below) or its power button, and enable `sleep_state` to see in Home Assistant when it is asleep.
 
 ### Sleep / wake state
 

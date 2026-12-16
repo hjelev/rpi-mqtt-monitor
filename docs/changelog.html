@@ -142,11 +142,23 @@
           installer can install <code>iperf3</code> and add a target.</li>
       </ul>
 
+      <h4>Suspend and hibernate buttons</h4>
+      <ul>
+        <li>New <code>suspend_button</code> and <code>hibernate_button</code> options add
+          <strong>System Suspend</strong> and <strong>System Hibernate</strong> buttons in Home
+          Assistant, next to Restart and Shutdown.</li>
+        <li>They run <code>systemctl suspend</code> / <code>systemctl hibernate</code>, ignoring
+          desktop "block" inhibitors like the restart and shutdown buttons. Both are off by default.</li>
+        <li>Pair them with <code>sleep_state</code> and Wake on LAN to put a machine to sleep and
+          wake it from Home Assistant.</li>
+      </ul>
+
       <h3>⚙️ New config keys</h3>
       <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
         <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code>,
         <code>display_state_command</code>, <code>iperf3_targets</code>,
-        <code>iperf3_interval</code>, <code>iperf3_duration</code></p>
+        <code>iperf3_interval</code>, <code>iperf3_duration</code>, <code>suspend_button</code>,
+        <code>hibernate_button</code></p>
 
       <h2>v1.3.3 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-13)</span></h2>
 
