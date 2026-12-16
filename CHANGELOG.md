@@ -125,6 +125,14 @@
   single session with `lock_session:<id>` / `logout_session:<id>`.
 - Both are off by default.
 
+#### INA219 current / voltage sensor (UPS)
+- New `ina219` type for `ext_sensors` reads an INA219 over I²C, as found on UPS
+  boards such as the Waveshare UPS Module 3S and UPS HAT (B)/(C) (#269).
+- Publishes **Voltage**, **Current** and **Power**. With `battery_cells` set it also
+  publishes **Battery** (%) and a **Charging** binary sensor.
+- Read-only and dependency-free: it does not reconfigure the chip, so a vendor UPS
+  script can keep running alongside it.
+
 ### ⚙️ New config keys
 `local_ipv4`, `local_ipv6`, `external_ipv4`, `external_ipv6`, `ssd_health`, `custom_scripts`, `custom_script_timeout`, `sleep_state`, `display_state_command`, `iperf3_targets`, `iperf3_interval`, `iperf3_duration`, `suspend_button`, `hibernate_button`, `used_space_details`, `user_sessions`, `session_control`
 

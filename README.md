@@ -21,7 +21,7 @@ The easiest way to monitor your Raspberry Pi or Linux system health in [Home Ass
 - **Sleep / wake state** — instant `awake` / `sleeping` sensor on suspend and resume (systemd hosts)
 - **Flexible delivery** — publish over MQTT or directly via the Home Assistant REST API
 - **Run as a service or cron job** — auto-configured by the installer
-- **External sensor support** — DS18B20 (temperature) and SHT21 (temperature + humidity)
+- **External sensor support** — DS18B20 (temperature), SHT21 (temperature + humidity) and INA219 (UPS current / voltage / battery)
 - **Sensor availability** — sensors are marked unavailable in HA when readings fail
 - **Multi-language** — English, German, French, and Bulgarian
 - **Easy updates** — run `rpi-mqtt-monitor --update` or trigger from the Home Assistant UI
@@ -297,7 +297,7 @@ Requires running as the systemd service (`--service`) in MQTT mode on a systemd 
 
 ## External Sensors
 
-Supports DS18B20 (1-Wire temperature) and SHT21 (I²C temperature + humidity) sensors.
+Supports DS18B20 (1-Wire temperature), SHT21 (I²C temperature + humidity) and INA219 (I²C current / voltage, e.g. UPS boards) sensors.
 
 Configure in `config.py`:
 
@@ -307,6 +307,30 @@ ext_sensors = [
     ["ext2",    "sht21",   0,              [-300, 0]],
 ]
 ```
+
+### INA219 (UPS current / voltage)
+
+An INA219 on I²C — for example on a Waveshare UPS Module 3S — reports voltage, current
+and power. Set `battery_cells` to also get battery percent and a charging sensor.
+Enable I²C (`sudo raspi-config` → Interface Options → I2C) and find the address with
+`i2cdetect -y 1`.
+
+```python
+ext_sensors = [
+    ["UPS", "ina219", 0x41, None, {"shunt_ohms": 0.01, "battery_cells": 3}],
+]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `shunt_ohms` | `0.1` | Shunt resistor on the board (Waveshare UPS 3S: `0.01`) |
+| `battery_cells` | `0` | Li-ion cells in series; `0` turns off the battery and charging sensors |
+| `cell_empty_v` / `cell_full_v` | `3.0` / `4.2` | Cell voltage counted as 0 % / 100 % |
+| `charge_threshold` | `0.05` | Current (A) above which the battery counts as charging |
+| `invert_current` | `False` | Flip the sign if charging shows as negative current |
+| `bus` / `samples` | `1` / `5` | I²C bus number / readings averaged per update |
+
+Battery percent is estimated from pack voltage, so it reads high while charging.
 
 Full setup guide: [External Sensors wiki](https://github.com/hjelev/rpi-mqtt-monitor/wiki/External-Sensors)
 

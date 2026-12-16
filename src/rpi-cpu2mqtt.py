@@ -31,6 +31,7 @@ if config.ext_sensors:
     sys.path.append(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ext_sensor_lib')))
     import ds18b20
     from sht21 import SHT21
+    import ina219
 
 
 configlanguage = configparser.ConfigParser()
@@ -381,8 +382,50 @@ def read_ext_sensors():
                 print ("Error while reading sensor %s" % item[1])
                 if config.use_availability:
                     item[3] = [None, None]
+        if item[1] == "ina219":
+            options = _ina219_options(item)
+            try:
+                item[3] = ina219.read(**options)
+            except Exception as e:
+                print("Error while reading sensor %s at 0x%02x: %s" % (item[1], options["address"], e))
+                item[3] = None
     #print (ext_sensors)
     return ext_sensors
+
+
+# INA219 readings published per sensor: (field, icon, translation key, unit, device_class).
+# 'battery' and 'charging' are only present when battery_cells is configured.
+INA219_FIELDS = (
+    ("voltage", "mdi:flash", "voltage", "V", "voltage"),
+    ("current", "mdi:current-dc", "current", "A", "current"),
+    ("power", "mdi:lightning-bolt", "power", "W", "power"),
+    ("battery", "mdi:battery", "battery", "%", "battery"),
+)
+
+_INA219_OPTION_KEYS = ("bus", "shunt_ohms", "samples", "battery_cells", "cell_empty_v",
+                       "cell_full_v", "charge_threshold", "invert_current")
+
+
+def _ina219_options(item):
+    """kwargs for ina219.read() from an ext_sensors entry:
+    ["UPS", "ina219", 0x41, None, {"shunt_ohms": 0.01, "battery_cells": 3}]"""
+    address = item[2]
+    if isinstance(address, str):
+        address = int(address, 0)
+    options = {"address": address or 0x40}
+    extra = item[4] if len(item) > 4 and isinstance(item[4], dict) else {}
+    options.update({k: v for k, v in extra.items() if k in _INA219_OPTION_KEYS})
+    return options
+
+
+def _ina219_values(item):
+    """Flat [(field, value)] list for an ina219 entry, None values when unreadable."""
+    reading = item[3] if isinstance(item[3], dict) else {}
+    has_battery = bool(_ina219_options(item).get("battery_cells"))
+    fields = [f[0] for f in INA219_FIELDS if f[0] != "battery" or has_battery]
+    if has_battery:
+        fields.append("charging")
+    return [(field, reading.get(field)) for field in fields]
 
 
 def check_cpu_temp():
@@ -1023,7 +1066,21 @@ def print_measured_values(monitored_values):
 
     if "ext_sensors" in monitored_values:
         for item in (monitored_values["ext_sensors"] or []):
-            if item[3] is not None:
+            if item[3] is None:
+                continue
+            if item[1] == "ina219":
+                values = dict(_ina219_values(item))
+                if values.get("voltage") is None:
+                    continue
+                text = f"{values['voltage']:.2f} V  {values['current']:+.3f} A  {values['power']:+.2f} W"
+                if "battery" in values:
+                    text += f"  {values['battery']:.0f}%"
+                    if values["charging"] == "ON":
+                        text += " charging"
+                lines.append(_row(item[0], f"{WHITE}{text}{R}"))
+            elif item[1] == "sht21":
+                lines.append(_row(item[0], f"{WHITE}{item[3][0]}°C  {item[3][1]}%{R}"))
+            else:
                 lines.append(_row(item[0], f"{WHITE}{item[3]}°C{R}"))
 
     # Scheduling section
@@ -1271,6 +1328,18 @@ def handle_specific_configurations(data, what_config, device):
         data["unique_id"] = hostname + "_" + what_config + "_" + device
     elif what_config == "sht21_hum_status":
         add_common_attributes(data, "mdi:water-percent", device + " " + get_translation("humidity"), "%", "humidity", "measurement")
+        data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + device
+        data["unique_id"] = hostname + "_" + what_config + "_" + device
+    elif what_config.startswith("ina219_") and what_config.endswith("_status"):
+        field = what_config[len("ina219_"):-len("_status")]
+        if field == "charging":
+            add_common_attributes(data, "mdi:battery-charging", device + " " + get_translation("battery_charging"),
+                                  None, "battery_charging")
+            data["payload_on"] = "ON"
+            data["payload_off"] = "OFF"
+        else:
+            _, icon, key, unit, device_class = next(f for f in INA219_FIELDS if f[0] == field)
+            add_common_attributes(data, icon, device + " " + get_translation(key), unit, device_class, "measurement")
         data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + device
         data["unique_id"] = hostname + "_" + what_config + "_" + device
     elif what_config == "data_sent":
@@ -1688,6 +1757,18 @@ def _publish_to_mqtt(client, monitored_values):
                 client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_temp_status_" + item[0], item[3][0], qos=config.qos, retain=config.retain)
                 # humidity
                 client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_hum_status_" + item[0], item[3][1], qos=config.qos, retain=config.retain)
+            if item[1] == "ina219":
+                for field, value in _ina219_values(item):
+                    key = f"ina219_{field}_status"
+                    component = "binary_sensor" if field == "charging" else "sensor"
+                    if config.discovery_messages:
+                        client.publish(f"{config.mqtt_discovery_prefix}/{component}/{config.mqtt_topic_prefix}/{hostname}_{item[0]}_{field}_status/config",
+                                       config_json(key, device=item[0]), qos=config.qos)
+                    if config.use_availability:
+                        client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{item[0]}_availability",
+                                       'offline' if value is None else 'online', qos=config.qos)
+                    client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{item[0]}",
+                                   value, qos=config.qos, retain=config.retain)
                 
     status_sensor_topic = config.mqtt_discovery_prefix + "/binary_sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_status/config"
     client.publish(status_sensor_topic, config_json('status'), qos=config.qos)
@@ -1758,7 +1839,11 @@ def bulk_publish_to_mqtt(monitored_values):
     values.extend(monitored_values.get('iperf3', {}).values())
 
     ext_sensors = monitored_values.get('ext_sensors', [])
-    values.extend(sensor[3] for sensor in ext_sensors)
+    for sensor in ext_sensors:
+        if sensor[1] == "ina219":
+            values.extend(value for _, value in _ina219_values(sensor))
+        else:
+            values.append(sensor[3])
     values_str = ', '.join('' if v is None else str(v) for v in values)
 
     client = create_mqtt_client()
