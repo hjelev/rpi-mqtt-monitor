@@ -40,6 +40,58 @@ class CompanionServerTests(unittest.TestCase):
         return requests.get(self.url + "/readings",
                             headers={"Authorization": "Bearer " + (key or self.key)}, timeout=5)
 
+    def test_commands_require_pairing_configuration_and_idempotency(self):
+        import threading
+        called = []
+        done = threading.Event()
+        def execute(command):
+            called.append(command)
+            done.set()
+        self.server.configure({"commands": ["restart", "lock_session"]},
+                              {"restart": execute, "lock_session": execute})
+        def command(value, **kwargs):
+            return requests.post(self.url + "/command", json=value, timeout=5, **kwargs)
+        payload = {"command": "restart", "request_id": "unique_request_123456"}
+        self.assertEqual(command(payload).status_code, 401)
+        self.pair()
+        auth = {"Authorization": "Bearer " + self.key}
+        self.assertEqual(command(payload, headers=auth).status_code, 202)
+        self.assertTrue(done.wait(2))
+        self.assertEqual(command(payload, headers=auth).status_code, 200)
+        self.assertEqual(called, ["restart"])
+        self.assertEqual(command({**payload, "command": "shutdown"}, headers=auth).status_code, 409)
+        self.assertEqual(command({"command": "shutdown", "request_id": "another_request_123"}, headers=auth).status_code, 403)
+        self.assertEqual(command({"command": "lock_session", "request_id": "session_request_123", "session_id": "1;reboot"}, headers=auth).status_code, 400)
+        done.clear()
+        self.assertEqual(command({"command": "lock_session", "request_id": "session_request_123", "session_id": "c42"}, headers=auth).status_code, 202)
+        self.assertTrue(done.wait(2))
+        self.assertEqual(called[-1], "lock_session:c42")
+
+    def test_event_cursor_skips_history_and_acknowledges_sleep(self):
+        self.pair()
+        auth = {"Authorization": "Bearer " + self.key}
+        self.server.emit("tag", {"tag_id": "old"})
+        cursor = requests.get(self.url + "/events", headers=auth, timeout=5).json()
+        self.assertEqual(cursor["events"], [])
+        sequence = self.server.emit("tag", {"tag_id": "new"})
+        result = requests.get(self.url + "/events", params={"boot": cursor["boot"], "after": cursor["cursor"]}, headers=auth, timeout=5).json()
+        self.assertEqual([e["data"]["tag_id"] for e in result["events"]], ["new"])
+        self.assertFalse(self.server.wait_ack(sequence, timeout=.01))
+        self.server.emit("changed", {})
+        requests.get(self.url + "/events", params={"boot": result["boot"], "after": result["cursor"]}, headers=auth, timeout=5)
+        self.assertTrue(self.server.wait_ack(sequence, timeout=.01))
+        self.assertEqual(requests.get(self.url + "/events", timeout=5).status_code, 401)
+
+    def test_async_readings_and_update_progress_survive_probe_replacement(self):
+        self.pair()
+        self.server.configure({"commands": ["install"]}, {})
+        self.server.set_reading("apt_updates", 0, {"friendly_name": "APT updates"})
+        self.server.set_update({"installed_ver": "1", "new_ver": "2", "in_progress": True, "update_percentage": 42})
+        self.server.update_snapshot({"version": 1, "readings": [{"key": "cpu", "value": 1}]})
+        payload = self.readings().json()
+        self.assertEqual({r["key"]: r["value"] for r in payload["readings"]}, {"cpu": 1, "apt_updates": 0})
+        self.assertEqual(payload["features"]["monitor_update"]["update_percentage"], 42)
+
     def test_lan_and_tailnet_addresses_are_allowed_but_public_sources_are_not(self):
         for address in ("192.168.1.40", "10.0.0.3", "127.0.0.1", "100.64.0.1", "100.127.255.254"):
             self.assertTrue(is_pairing_address(address), address)

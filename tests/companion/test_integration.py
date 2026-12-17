@@ -82,9 +82,9 @@ def snapshot(value=0):
     ]}
 
 
-def registered(entry_id):
+def registered(entry_id, all_platforms=False):
     return [e for e in ws({"type": "config/entity_registry/list"})
-            if e.get("config_entry_id") == entry_id]
+            if e.get("config_entry_id") == entry_id and (all_platforms or e["entity_id"].startswith("sensor."))]
 
 
 def wait_for(get, predicate, description, seconds=40):
@@ -154,6 +154,98 @@ class IntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.client = session()
+
+    def test_direct_controls_updates_sleep_and_rfid(self):
+        import threading
+        with tempfile.TemporaryDirectory() as directory:
+            agent = CompanionServer("Full-feature Monitor", "127.0.0.1", Path(directory) / "pairing.json", port=0)
+            actions = []
+            names = ["restart", "shutdown", "suspend", "hibernate", "display_on", "display_off",
+                     "lock_sessions", "logout_remote_sessions", "logout_all_sessions", "backup"]
+            def execute(command):
+                actions.append(command)
+                if command == "install":
+                    agent.set_update({"installed_ver": "1", "new_ver": "2", "in_progress": True, "update_percentage": 40})
+            commands = names + ["install", "lock_session", "logout_session"]
+            agent.configure({"commands": commands, "buttons": {
+                name: {"command": name, "name": name.replace("_", " ").title()}
+                for name in names}, "git_update": True, "display_state": True, "sleep_state": True,
+                "monitor_update": {"installed_ver": "1", "new_ver": "2"}},
+                {name: execute for name in commands})
+            agent.update_snapshot(snapshot())
+            agent.set_reading("display_state", "ON")
+            agent.set_reading("sleep_state", "awake")
+            agent.set_reading("apt_updates", 3, {"friendly_name": "APT updates", "state_class": "measurement"})
+            agent.set_reading("user_sessions", 1, {"friendly_name": "Logged-in users", "sessions": [{"id": "c42", "user": "tester"}]})
+            agent.start(advertise=False)
+            entry = None
+            try:
+                entry = add_agent(self.client, agent)
+                entities = wait_for(lambda: registered(entry, True), lambda e: len(e) == 19, "all native feature platforms")
+                self.assertEqual(len({e["device_id"] for e in entities}), 1)
+                by_key = {e["unique_id"].split(":", 1)[1]: e["entity_id"] for e in entities}
+                self.assertTrue(by_key["display_state"].startswith("binary_sensor."))
+                wait_state(self.client, by_key["status"], "on")
+                wait_state(self.client, by_key["display_state"], "on")
+                wait_state(self.client, by_key["git_update"], "on")
+                wait_state(self.client, by_key["apt_updates"], "3")
+                self.assertEqual(state(self.client, by_key["user_sessions"])["attributes"]["sessions"][0]["id"], "c42")
+                for name in names:
+                    response = self.client.post(URL + "/api/services/button/press", json={"entity_id": by_key[name]}, timeout=10)
+                    self.assertEqual(response.status_code, 200, response.text)
+                wait_for(lambda: actions, lambda a: len(a) == len(names), "fake action callbacks")
+                self.assertEqual(set(actions), set(names))
+                response = self.client.post(URL + "/api/services/rpi_mqtt_monitor/control_session", json={
+                    "entry_id": entry, "action": "lock_session", "session_id": "c42"}, timeout=10)
+                self.assertEqual(response.status_code, 200, response.text)
+                wait_for(lambda: actions, lambda a: "lock_session:c42" in a, "session action")
+                response = self.client.post(URL + "/api/services/update/install", json={"entity_id": by_key["update"]}, timeout=10)
+                self.assertEqual(response.status_code, 200, response.text)
+                wait_for(lambda: state(self.client, by_key["update"]), lambda v: v.get("attributes", {}).get("update_percentage") == 40, "update progress")
+                agent.set_update({"installed_ver": "2", "new_ver": "2", "in_progress": False, "update_percentage": None})
+                wait_state(self.client, by_key["update"], "off")
+                wait_state(self.client, by_key["git_update"], "off")
+                # Sleep is delivered and acknowledged during logind's delay window.
+                seq = agent.set_reading("sleep_state", "sleeping")
+                self.assertTrue(agent.wait_ack(seq, 3), "HA did not acknowledge sleep before suspend")
+                wait_state(self.client, by_key["sleep_state"], "sleeping")
+                wait_state(self.client, by_key["status"], "off")
+                agent.set_reading("sleep_state", "awake")
+                wait_state(self.client, by_key["status"], "on")
+                # Subscribe to the real HA event bus before generating an RFID scan.
+                async def receive_tag():
+                    token = json.loads(AUTH_FILE.read_text())["access_token"]
+                    async with aiohttp.ClientSession() as client:
+                        async with client.ws_connect(URL + "/api/websocket") as socket:
+                            await socket.receive_json()
+                            await socket.send_json({"type": "auth", "access_token": token})
+                            await socket.receive_json()
+                            await socket.send_json({"id": 1, "type": "subscribe_events", "event_type": "tag_scanned"})
+                            await socket.receive_json()
+                            agent.emit("tag", {"tag_id": "AABBCC"})
+                            return (await asyncio.wait_for(socket.receive_json(), 10))["event"]["data"]
+                event = asyncio.run(receive_tag())
+                self.assertEqual(event["tag_id"], "AABBCC")
+                self.assertEqual(event["device_id"], entities[0]["device_id"])
+                # Disabled controls disappear from the advertised command set and reject calls.
+                agent.configure({"commands": [], "buttons": {}, "git_update": False, "display_state": False,
+                                 "metric_flags": {"cpu_temp": False}}, {})
+                agent.emit("changed", {})
+                wait_for(lambda: registered(entry, True), lambda es: not any(e["entity_id"] == by_key["restart"] for e in es), "endpoint-disabled button removed")
+                response = self.client.post(URL + "/api/services/button/press", json={"entity_id": by_key["restart"]}, timeout=10)
+                self.assertEqual(len(actions), len(names) + 2)
+                remaining = registered(entry, True)
+                self.assertFalse(any(e["unique_id"].endswith(":cpu_temp") for e in remaining))
+                self.assertFalse(any(e["entity_id"].startswith(("button.", "update.")) for e in remaining))
+                # Endpoint re-enable creates the same stable identities again.
+                agent.configure({"commands": ["restart"], "buttons": {"restart": {"command": "restart", "name": "Restart"}},
+                                 "metric_flags": {"cpu_temp": True}}, {"restart": execute})
+                agent.emit("changed", {})
+                wait_for(lambda: registered(entry, True), lambda es: any(e["unique_id"].endswith(":restart") for e in es), "re-enabled endpoint button")
+            finally:
+                if entry:
+                    remove(self.client, entry)
+                agent.close()
 
     def test_discovery_pairing_registry_rename_and_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -98,7 +98,7 @@ display_state_command = ''
 
 # Publish a sleep state sensor ("awake"/"sleeping") that updates right before
 # suspend/hibernate and right after resume, via systemd-logind over D-Bus.
-# Needs the systemd service (--service), MQTT (not the HA API) and the jeepney package.
+# Needs the systemd service (--service), MQTT or companion mode, and jeepney.
 sleep_state = False
 
 # Publish a "Logged-in Users" sensor: the number of user sessions (desktop, SSH,
@@ -270,3 +270,10 @@ def get_content_outputfile():
 hwmon_sensors = []
 # hwmon_sensors = [{"chip": "dnb20_ec", "input": "fan1_input",
 #                   "key": "cpu_fan_speed", "name": "CPU fan speed", "unit": "rpm"}]
+
+# Optional HA OS/Supervised CLI count (only on hosts with the ha command).
+ha_updates = False
+
+# Explicit SSD block names for bridges that incorrectly report rotational=1.
+# Verify the hardware with smartctl before adding a device; no /dev/ prefix.
+ssd_devices = []

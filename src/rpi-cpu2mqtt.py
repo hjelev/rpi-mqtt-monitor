@@ -435,6 +435,12 @@ def rfid_topic(item, suffix=""):
 def publish_rfid_scan(mqtt_client, item, uid):
     """Publish one tag scan: the tag-scanner event (never retained, or Home
     Assistant would re-fire it on every restart) and the last-tag sensor."""
+    if companion_server is not None:
+        attrs = config_json("mfrc522", item[0], True)
+        attrs["scanned_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        companion_server.set_reading("mfrc522_" + _slugify(item[0]), uid, attrs)
+        companion_server.emit("tag", {"tag_id": uid})
+        return
     mqtt_client.publish(rfid_topic(item, "/tag"), uid, qos=config.qos, retain=False)
     mqtt_client.publish(rfid_topic(item, "_attributes"),
                         json.dumps({"scanned_at": datetime.now().astimezone().isoformat(timespec="seconds")}),
@@ -468,7 +474,7 @@ def rfid_scan_loop(item):
     def on_scan(uid):
         item[3] = uid
         print(f"RFID {item[0]}: tag {uid}")
-        if system_sleeping.is_set() or client is None:
+        if system_sleeping.is_set() or (client is None and companion_server is None):
             return
         publish_rfid_scan(client, item, uid)
 
@@ -725,13 +731,16 @@ def _list_ssd_devices():
     """Return [(device_path, friendly_name), ...] for non-rotational disks
     (NVMe and SATA SSDs). Rotational HDDs and virtual loop/ram devices are skipped."""
     devices = []
+    explicit = set(getattr(config, "ssd_devices", []) or [])
+    if any(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in explicit):
+        raise ValueError("ssd_devices must contain Linux block-device names")
     for block in sorted(glob.glob('/sys/block/*')):
         name = os.path.basename(block)
         if name.startswith('loop') or name.startswith('ram') or name.startswith('zram'):
             continue
         try:
             with open(os.path.join(block, 'queue/rotational'), 'r') as f:
-                if f.read().strip() != '0':
+                if f.read().strip() != '0' and name not in explicit:
                     continue
         except Exception:
             continue
@@ -1187,7 +1196,7 @@ def get_release_notes(version):
     url = "https://github.com/hjelev/rpi-mqtt-monitor/releases/tag/" + version
 
     try:
-        response = subprocess.run(['curl', '-s', url], capture_output=True)
+        response = subprocess.run(['curl', '-s', url], capture_output=True, timeout=15)
         release_notes = response.stdout.decode('utf-8').split("What's Changed")[1].split("</div>")[0].replace("</h2>","").split("<p>")[0]
     except Exception:
         release_notes = "No release notes available"
@@ -1578,6 +1587,9 @@ def publish_update_progress(client, in_progress, new_ver, percentage=None):
             "in_progress": bool(in_progress),
             "update_percentage": percentage,
         }
+        if companion_server is not None:
+            companion_server.set_update(payload)
+            return
         client.publish(
             config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/git_update",
             json.dumps(payload), qos=1, retain=config.retain)
@@ -1654,6 +1666,8 @@ def _hass_api_readings(monitored_values):
                                config_json("sht21_" + kind + "_status", name, True))
                 elif sensor_type == "mfrc522":
                     key = "mfrc522_" + slug
+                    if companion_server is not None and not rfid_reader_ok.get(slug, False):
+                        reading = None
                     yield (f"sensor.{hostname.replace('-', '_')}_{key}", reading,
                            config_json("mfrc522", name, True))
         elif param == 'used_space_paths' and isinstance(value, dict):
@@ -1913,6 +1927,9 @@ def _publish_to_mqtt(client, monitored_values):
 
 def publish_display_state(client, state):
     """Publish the display binary_sensor state ("ON"/"OFF"); None = unknown."""
+    if companion_server is not None:
+        companion_server.set_reading("display_state", state, config_json("display_state", "0", True))
+        return
     topic = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/display_state"
     if config.use_availability:
         client.publish(topic + "_availability", 'offline' if state is None else 'online', qos=config.qos)
@@ -1922,6 +1939,12 @@ def publish_display_state(client, state):
 
 def publish_user_sessions(client, sessions):
     """Publish the user_sessions count and its session list attributes; None = unknown."""
+    if companion_server is not None:
+        attrs = config_json("user_sessions", "0", True)
+        if sessions is not None:
+            attrs.update(user_sessions_attributes(sessions))
+        companion_server.set_reading("user_sessions", len(sessions) if sessions is not None else None, attrs)
+        return
     topic = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/user_sessions"
     if config.use_availability:
         client.publish(topic + "_availability", 'offline' if sessions is None else 'online', qos=config.qos)
@@ -2471,13 +2494,100 @@ def gather_and_send_info():
             time.sleep(1)
 
 
+def get_ha_updates():
+    """Optional local HA CLI update count without Supervisor tokens."""
+    try:
+        result = subprocess.run(["ha", "available-updates", "--raw-json"],
+                                check=True, capture_output=True, text=True, timeout=30)
+        payload = json.loads(result.stdout)
+        available = payload.get("data", {}).get("available_updates")
+        if payload.get("result") != "ok" or not isinstance(available, list):
+            raise ValueError("Invalid HA CLI response")
+        return len(available)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def configure_companion():
+    """Use the same config flags and command dispatcher as MQTT."""
+    from types import SimpleNamespace
+    buttons, commands = {}, {}
+    gates = {"restart": "restart_button", "shutdown": "shutdown_button",
+             "suspend": "suspend_button", "hibernate": "hibernate_button",
+             "display_on": "display_control", "display_off": "display_control",
+             "lock_sessions": "session_control", "logout_remote_sessions": "session_control",
+             "logout_all_sessions": "session_control", "lock_session": "session_control",
+             "logout_session": "session_control", "install": "update"}
+    def execute(command):
+        on_message(None, None, SimpleNamespace(payload=command.encode()))
+    for command, gate in gates.items():
+        if not getattr(config, gate, False):
+            continue
+        commands[command] = execute
+        if command in ("install", "lock_session", "logout_session"):
+            continue
+        attrs = config_json(gate if gate.endswith("_button") else command, "0", True)
+        buttons[command] = {"command": command, "name": attrs.get("friendly_name", command),
+                            "icon": attrs.get("icon", "mdi:gesture-tap-button")}
+        if command == "restart":
+            buttons[command]["device_class"] = "restart"
+    for path, icon, payload in (getattr(config, "custom_scripts", None) or []):
+        if payload in gates:
+            raise ValueError("Custom script payload conflicts with a built-in command")
+        key = "custom_script_" + re.sub(r'[^a-zA-Z0-9_-]', '_', payload)
+        if key in buttons:
+            raise ValueError("Custom script payloads must have unique entity keys")
+        commands[payload] = execute
+        buttons[key] = {"command": payload, "name": payload.replace('_', ' ').title(), "icon": icon}
+    features = {"buttons": buttons, "commands": list(commands),
+                "git_update": bool(getattr(config, "git_update", False)),
+                "display_state": bool(getattr(config, "display_control", False)),
+                "sleep_state": bool(getattr(config, "sleep_state", False))}
+    # Explicit configuration, not a missing measurement, controls entity removal.
+    scalar_flags = ("cpu_load cpu_temp used_space voltage sys_clock_speed swap memory uptime uptime_seconds "
+                    "wifi_signal wifi_signal_dbm rpi5_fan_speed local_ipv4 local_ipv6 external_ipv4 external_ipv6 "
+                    "rpi_power_status user_sessions apt_updates ha_updates ups_status ups_bcharge ups_timeleft "
+                    "intel_gpu_render intel_gpu_video intel_gpu_freq intel_gpu_power "
+                    "nvidia_gpu_util nvidia_gpu_mem nvidia_gpu_freq nvidia_gpu_power nvidia_gpu_temp "
+                    "amd_gpu_util amd_gpu_mem amd_gpu_freq amd_gpu_power amd_gpu_temp").split()
+    features["metric_flags"] = {key: bool(getattr(config, key, False)) for key in scalar_flags}
+    features["metric_flags"].update({"data_sent": bool(config.net_io), "data_received": bool(config.net_io),
+                                      "display_state": bool(config.display_control), "sleep_state": bool(getattr(config, "sleep_state", False))})
+    features["metric_groups"] = {key: bool(getattr(config, key, False)) for key in
+                                  ("drive_temps", "ssd_health", "ext_sensors", "used_space_paths", "used_space_details", "iperf3_targets", "hwmon_sensors")}
+    features["configured_metrics"] = {
+        "used_space_paths": ["used_space_" + _slugify(x.get("name") or x.get("path")) for x in (getattr(config, "used_space_paths", []) or [])],
+        "hwmon_sensors": [x["key"] for x in (getattr(config, "hwmon_sensors", []) or [])],
+        "ext_sensors": [prefix + _slugify(x[0]) for x in (getattr(config, "ext_sensors", []) or [])
+                        for prefix in {"ds18b20": ["ds18b20_status_"], "sht21": ["sht21_temp_status_", "sht21_hum_status_"], "mfrc522": ["mfrc522_"]}.get(x[1], [])],
+    }
+    if getattr(config, "update", False):
+        features["monitor_update"] = {"installed_ver": config.version, "new_ver": config.version,
+                                      "in_progress": False, "update_percentage": None}
+    companion_server.configure(features, commands)
+    if features["sleep_state"]:
+        companion_server.set_reading("sleep_state", "awake", {"friendly_name": "Sleep state"})
+
+
 def update_status():
     while not stop_event.is_set():
         git_update = check_git_update(script_dir)
         # only run `sudo apt update` when the feature is enabled; otherwise it
         # fires every update_check_interval and can trigger sudo mail to root
         apt_updates = get_apt_updates() if config.apt_updates else None
-        publish_update_status_to_mqtt(git_update, apt_updates)
+        if companion_server is not None:
+            versions = json.loads(git_update)
+            if getattr(config, "update", False) or getattr(config, "git_update", False):
+                if not install_lock.locked():
+                    if getattr(config, "update", False):
+                        versions["release_summary"] = get_release_notes(versions["new_ver"])
+                    companion_server.set_update(versions)
+            if config.apt_updates:
+                companion_server.set_reading("apt_updates", apt_updates, config_json("apt_updates", "0", True))
+            if getattr(config, "ha_updates", False):
+                companion_server.set_reading("ha_updates", get_ha_updates(), {"friendly_name": "Home Assistant updates", "icon": "mdi:home-assistant", "state_class": "measurement"})
+        else:
+            publish_update_status_to_mqtt(git_update, apt_updates)
         stop_event.wait(config.update_check_interval)
         if stop_event.is_set():
             break
@@ -2725,30 +2835,36 @@ def on_message(client, userdata, msg):
         return
 
     if command == "install":
+        if not install_lock.acquire(blocking=False):
+            print("Monitor update already running; ignored duplicate install command.")
+            return
         def update_and_exit():
-            version = update.check_git_version_remote(script_dir).strip()
-            publish_update_progress(client, True, version, 0)
-
-            def report(pct):
-                publish_update_progress(client, True, version, pct)
-
-            success = update.do_update(script_dir, version, git_update=True,
-                                       config_update=True, progress_cb=report)
-            if not success:
-                print("Update failed; keeping service running on current version.")
+            version = config.version
+            try:
+                version = update.check_git_version_remote(script_dir).strip()
+                publish_update_progress(client, True, version, 0)
+                def report(pct):
+                    publish_update_progress(client, True, version, pct)
+                success = update.do_update(script_dir, version, git_update=True,
+                                           config_update=True, progress_cb=report)
+                if not success:
+                    raise RuntimeError("Monitor updater reported failure")
+            except (Exception, SystemExit) as error:
+                print("Update failed; keeping service running:", type(error).__name__)
                 publish_update_progress(client, False, version, None)
+                install_lock.release()
                 return
             publish_update_progress(client, True, version, 100)
-            print("Update completed. Stopping MQTT client loop...")
-            client.loop_stop()  # Stop the MQTT client loop
-            print("Setting exit flag...")
+            print("Update completed. Stopping monitor service...")
+            if client is not None:
+                client.loop_stop()
             exit_flag = True
-            stop_event.set()  # Signal the threads to stop
+            stop_event.set()
             if thread1 is not None:
-                thread1.join()  # Wait for thread1 to finish
+                thread1.join()
             if thread2 is not None:
-                thread2.join()  # Wait for thread2 to finish
-            os._exit(0)  # Exit the script immediately
+                thread2.join()
+            os._exit(0)  # Restart=always starts the updated monitor, not the host.
 
         update_thread = threading.Thread(target=update_and_exit)
         update_thread.start()
@@ -2856,6 +2972,10 @@ def resume_publishing():
 def on_system_sleep():
     """Called (with logind's delay lock held) just before suspend/hibernate."""
     system_sleeping.set()
+    if companion_server is not None:
+        sequence = companion_server.set_reading("sleep_state", "sleeping", {"friendly_name": "Sleep state"})
+        companion_server.wait_ack(sequence, timeout=3)
+        return
     _, status_topic, sleep_topic = service_topics()
     old = client
     if old.is_connected():
@@ -2883,6 +3003,10 @@ def on_system_wake():
     """Called after resume: reconnect with a fresh client, which publishes
     'awake' and triggers a sensor refresh once connected."""
     global client
+    if companion_server is not None:
+        companion_server.set_reading("sleep_state", "awake", {"friendly_name": "Sleep state"})
+        resume_publishing()
+        return
     old = client
     client = start_service_client()
     # Reap the old client's network thread in the background (it exits on its own
@@ -2899,6 +3023,7 @@ thread1 = None
 thread2 = None
 client = None
 companion_server = None
+install_lock = threading.Lock()
 stop_event = threading.Event()
 # Set while the system is suspending/suspended (sleep_state feature).
 system_sleeping = threading.Event()
@@ -2929,6 +3054,7 @@ if __name__ == '__main__':
                 os.path.join(os.path.dirname(script_dir), ".companion", "pairing.json"),
                 port=getattr(config, "companion_port", 9648),
             )
+            configure_companion()
             companion_server.start()
             atexit.register(companion_server.close)
             signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
@@ -2936,6 +3062,7 @@ if __name__ == '__main__':
         if not args.hass_api:
             client = start_service_client()
 
+        if not args.hass_api or args.hass_companion:
             if getattr(config, 'sleep_state', False):
                 import sleep_monitor
                 monitor = sleep_monitor.SleepMonitor(on_system_sleep, on_system_wake, stop_event)
@@ -2944,15 +3071,15 @@ if __name__ == '__main__':
         elif getattr(config, 'sleep_state', False):
             print("Sleep state: only supported with MQTT, not the Home Assistant API; ignoring.")
 
-        if not args.hass_api:
+        if not args.hass_api or args.hass_companion:
             start_rfid_scanners()
 
         thread1 = threading.Thread(target=gather_and_send_info)
         thread1.daemon = True  # Set thread1 as a daemon thread
         thread1.start()
 
-        if not args.hass_api:
-            if config.update:
+        if not args.hass_api or args.hass_companion:
+            if any(getattr(config, key, False) for key in ("update", "git_update", "apt_updates", "ha_updates")):
                 thread2 = threading.Thread(target=update_status)
                 thread2.daemon = True  # Set thread2 as a daemon thread
                 thread2.start()

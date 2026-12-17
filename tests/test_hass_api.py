@@ -30,6 +30,63 @@ class APIPublishingTests(unittest.TestCase):
         self.hostname.start()
         self.addCleanup(self.hostname.stop)
 
+    def test_companion_config_reuses_controls_without_an_mqtt_client(self):
+        from unittest.mock import Mock
+        server = Mock()
+        flags = {key: True for key in ("restart_button", "shutdown_button", "suspend_button", "hibernate_button", "display_control", "session_control", "update", "sleep_state", "git_update")}
+        flags["custom_scripts"] = [["/not/executed", "mdi:script", "backup"]]
+        with patch.object(monitor, "companion_server", server), patch.multiple(config, **flags), patch.object(monitor, "on_message") as message:
+            monitor.configure_companion()
+            features, handlers = server.configure.call_args.args
+            self.assertEqual(set(handlers), {"restart", "shutdown", "suspend", "hibernate", "display_on", "display_off", "lock_sessions", "logout_remote_sessions", "logout_all_sessions", "lock_session", "logout_session", "install", "backup"})
+            self.assertIn("custom_script_backup", features["buttons"])
+            handlers["restart"]("restart")
+            self.assertIsNone(message.call_args.args[0])
+            self.assertEqual(message.call_args.args[2].payload, b"restart")
+        with patch.object(monitor, "companion_server", server), patch.multiple(config, **{k: False for k in flags if k != "custom_scripts"}), patch.object(config, "custom_scripts", []):
+            monitor.configure_companion()
+            self.assertEqual(server.configure.call_args.args[1], {})
+
+    def test_companion_sleep_wake_and_rfid_do_not_connect_to_mqtt(self):
+        server = Mock()
+        with patch.object(monitor, "companion_server", server), patch.object(monitor, "start_service_client") as mqtt:
+            monitor.on_system_sleep()
+            server.wait_ack.assert_called_once()
+            self.assertTrue(monitor.system_sleeping.is_set())
+            monitor.on_system_wake()
+            self.assertFalse(monitor.system_sleeping.is_set())
+            monitor.publish_rfid_scan(None, ["Door", "mfrc522", 0, None], "AABB")
+            server.emit.assert_called_with("tag", {"tag_id": "AABB"})
+            mqtt.assert_not_called()
+
+    def test_companion_update_failure_releases_lock_and_clears_progress(self):
+        server = Mock()
+        finished = threading.Event()
+        def fail(*args, **kwargs):
+            raise SystemExit(1)  # pip failure in the existing updater
+        def record(payload):
+            if payload.get("in_progress") is False:
+                finished.set()
+        server.set_update.side_effect = record
+        with patch.object(monitor, "companion_server", server), patch.object(config, "update", True), patch.object(monitor.update, "check_git_version_remote", return_value="2", create=True), patch.object(monitor.update, "do_update", side_effect=fail, create=True), patch.object(monitor.os, "_exit") as exit:
+            monitor.on_message(None, None, types.SimpleNamespace(payload=b"install"))
+            self.assertTrue(finished.wait(3))
+            for _ in range(100):
+                if not monitor.install_lock.locked():
+                    break
+                threading.Event().wait(.01)
+            self.assertFalse(monitor.install_lock.locked())
+            self.assertFalse(server.set_update.call_args.args[0]["in_progress"])
+            exit.assert_not_called()
+
+    def test_verified_ssd_override_handles_a_misreporting_bridge(self):
+        from unittest.mock import mock_open
+        with patch.object(config, "ssd_devices", ["sde"], create=True), patch.object(monitor.glob, "glob", return_value=["/sys/block/sdb", "/sys/block/sde"]), patch("builtins.open", mock_open(read_data="1")):
+            self.assertEqual(monitor._list_ssd_devices(), [("/dev/sde", "sde")])
+        with patch.object(config, "ssd_devices", ["../unsafe"], create=True):
+            with self.assertRaises(ValueError):
+                monitor._list_ssd_devices()
+
     def test_zero_false_and_empty_scalar_are_published(self):
         with patch.object(monitor, "send_sensor_data_to_home_assistant", return_value=True) as send:
             self.assertTrue(monitor.publish_to_hass_api({

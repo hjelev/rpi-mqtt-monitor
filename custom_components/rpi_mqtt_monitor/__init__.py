@@ -3,11 +3,17 @@ import asyncio
 from datetime import timedelta
 import logging
 import math
+import secrets
+import voluptuous as vol
 
 from aiohttp import ClientError, ClientTimeout
 
 from homeassistant.const import Platform
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.components import tag
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers import entity_registry as er
@@ -18,9 +24,26 @@ from homeassistant.util import dt as dt_util
 from .const import CONF_EXPIRE_AFTER, CONF_HOST_ID, DOMAIN, MAX_READINGS
 from .api import AlreadyPaired, CannotConnect, async_pair, base_url
 from .protocol import METADATA_KEYS, validate_snapshot
+from .features import validate_features, metric_enabled
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.BINARY_SENSOR, Platform.UPDATE]
 _LOGGER = logging.getLogger(__name__)
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+async def async_setup(hass, config):
+    """Register per-session actions using the same paired channel as buttons."""
+    async def control_session(call):
+        entry = hass.config_entries.async_get_entry(call.data["entry_id"])
+        if entry is None or entry.domain != DOMAIN or not hasattr(entry, "runtime_data"):
+            raise HomeAssistantError("Monitor is not loaded")
+        await entry.runtime_data.async_command(call.data["action"], call.data["session_id"])
+    hass.services.async_register(DOMAIN, "control_session", control_session, schema=vol.Schema({
+        vol.Required("entry_id"): str,
+        vol.Required("action"): vol.In(("lock_session", "logout_session")),
+        vol.Required("session_id"): vol.All(str, vol.Match(r"^[A-Za-z0-9_-]{1,64}$")),
+    }))
+    return True
+
 
 async def async_setup_entry(hass, entry):
     """Restore sensor descriptions before loading the sensor platform."""
@@ -70,6 +93,9 @@ class MonitorRuntime:
         self.descriptions = {}
         self.readings = {}
         self.online = False
+        self.sleeping = False
+        self.features = {}
+        self._event_task = None
         self.closed = False
         self.signal = f"{DOMAIN}_{entry.entry_id}"
         self._lock = asyncio.Lock()
@@ -84,6 +110,7 @@ class MonitorRuntime:
     async def async_load(self):
         """Restore identities with unavailable values until fresh readings arrive."""
         if stored := await self._store.async_load():
+            self.features = validate_features(stored.get("features", {}))
             readings = validate_snapshot(stored)
             self.descriptions = {key: item["attributes"] for key, item in readings.items()}
 
@@ -97,6 +124,7 @@ class MonitorRuntime:
                 self._registry_keys[entity.entity_id] = entity.unique_id[len(prefix):]
         self._cancel_registry = self.hass.bus.async_listen(
             er.EVENT_ENTITY_REGISTRY_UPDATED, self._registry_updated)
+        self._event_task = self.hass.async_create_background_task(self.async_events(), f"{DOMAIN} events {self.entry.entry_id}")
         self._cancel_poll = async_track_time_interval(
             self.hass, self.async_refresh, timedelta(seconds=15))
 
@@ -123,7 +151,7 @@ class MonitorRuntime:
             if self.closed or key not in self.descriptions:
                 return
             descriptions = {k: value for k, value in self.descriptions.items() if k != key}
-            await self._store.async_save({"version": 1, "readings": [
+            await self._store.async_save({"version": 1, "features": self.features, "readings": [
                 {"key": k, "value": None, "attributes": attrs}
                 for k, attrs in descriptions.items()]})
             self.descriptions = descriptions
@@ -140,7 +168,7 @@ class MonitorRuntime:
             url = base_url(data["host"], data["port"]) + "/readings"
             headers = {"Authorization": "Bearer " + data["pairing_key"]}
             try:
-                async with session.get(url, headers=headers, timeout=ClientTimeout(total=5)) as response:
+                async with session.get(url, headers=headers, timeout=ClientTimeout(total=5), allow_redirects=False) as response:
                     if response.status == 401:
                         await async_pair(session, data["host"], data["port"],
                                          data[CONF_HOST_ID], data["pairing_key"])
@@ -154,16 +182,19 @@ class MonitorRuntime:
                 age = payload.get("age_seconds")
                 if not isinstance(age, (int, float)) or isinstance(age, bool) or not math.isfinite(age) or age < 0:
                     return
+                features = validate_features(payload.get("features", {}))
+                # display_state is a native power binary sensor, not a duplicate
+                # text sensor. The scalar validator handles only sensor metadata.
                 readings = validate_snapshot(payload)
                 seconds = self.entry.options.get(CONF_EXPIRE_AFTER, data[CONF_EXPIRE_AFTER])
                 if age >= seconds:
                     self._expire(dt_util.utcnow())
                     return
-                await self.async_publish(readings, age)
+                await self.async_publish(readings, age, features)
             except (ClientError, TimeoutError, ValueError, AlreadyPaired, CannotConnect):
                 return
 
-    async def async_publish(self, readings, age=0):
+    async def async_publish(self, readings, age=0, features=None):
         """Apply a validated full snapshot atomically."""
         async with self._lock:
             if self.closed:
@@ -174,14 +205,44 @@ class MonitorRuntime:
                                      for field in METADATA_KEYS if field in reading["attributes"]}
             if len(descriptions) > MAX_READINGS:
                 raise ValueError("Host sensor limit exceeded")
-            if descriptions != self.descriptions:
+            features = self.features if features is None else features
+            for group, old_keys in self.features.get("configured_metrics", {}).items():
+                if group in features.get("configured_metrics", {}):
+                    for key in set(old_keys) - set(features["configured_metrics"][group]):
+                        features.setdefault("metric_flags", {})[key] = False
+            descriptions = {key: attrs for key, attrs in descriptions.items() if metric_enabled(key, features)}
+            readings = {key: value for key, value in readings.items() if metric_enabled(key, features)}
+            if descriptions != self.descriptions or features != self.features:
                 await self._store.async_save({
                     "version": 1,
+                    "features": features,
                     "readings": [{"key": key, "value": None, "attributes": attrs}
                                  for key, attrs in descriptions.items()],
                 })
+            self.features = features
             self.descriptions = descriptions
             self.readings = readings
+            self.sleeping = readings.get("sleep_state", {}).get("value") == "sleeping"
+            # A deliberate endpoint config change retires native entities. A failed
+            # read or offline host does not. Use HA's registry API, never .storage.
+            registry = er.async_get(self.hass)
+            prefix = self.entry.data[CONF_HOST_ID] + ":"
+            for entity in er.async_entries_for_config_entry(registry, self.entry.entry_id):
+                if entity.platform != DOMAIN or not entity.unique_id.startswith(prefix):
+                    continue
+                key = entity.unique_id[len(prefix):]
+                domain = entity.entity_id.split(".", 1)[0]
+                remove = False
+                if domain == "sensor":
+                    remove = not metric_enabled(key, features)
+                elif domain == "button":
+                    remove = key not in features.get("buttons", {})
+                elif domain == "binary_sensor" and key != "status":
+                    remove = features.get(key) is False
+                elif domain == "update":
+                    remove = "install" not in features.get("commands", [])
+                if remove:
+                    registry.async_remove(entity.entity_id)
             self.online = True
             if self._cancel_expiry:
                 self._cancel_expiry()
@@ -198,9 +259,74 @@ class MonitorRuntime:
         self.online = False
         async_dispatcher_send(self.hass, self.signal)
 
+    async def async_command(self, command, session_id=None):
+        """Dispatch an advertised action once; never follow credential redirects."""
+        if self.closed or not self.online or command not in self.features.get("commands", []):
+            raise HomeAssistantError("Monitor action is unavailable or disabled")
+        data = self.entry.data
+        payload = {"command": command, "request_id": secrets.token_urlsafe(24)}
+        if session_id is not None:
+            payload["session_id"] = session_id
+        try:
+            async with async_get_clientsession(self.hass).post(
+                base_url(data["host"], data["port"]) + "/command", json=payload,
+                headers={"Authorization": "Bearer " + data["pairing_key"]},
+                timeout=ClientTimeout(total=5), allow_redirects=False,
+            ) as response:
+                if response.status not in (200, 202) or (await response.json()).get("accepted") is not True:
+                    raise HomeAssistantError("Monitor rejected the action")
+        except (ClientError, TimeoutError, ValueError) as err:
+            raise HomeAssistantError("Could not confirm the monitor action; check its state before retrying") from err
+
+    async def async_events(self):
+        """Consume non-retained RFID and immediate sleep/update notifications."""
+        boot, cursor = "", -1
+        data = self.entry.data
+        session = async_get_clientsession(self.hass)
+        while not self.closed:
+            try:
+                async with session.get(
+                    base_url(data["host"], data["port"]) + "/events",
+                    params={"boot": boot, "after": cursor},
+                    headers={"Authorization": "Bearer " + data["pairing_key"]},
+                    timeout=ClientTimeout(total=25), allow_redirects=False,
+                ) as response:
+                    response.raise_for_status()
+                    payload = await response.json()
+                if (not isinstance(payload, dict) or not isinstance(payload.get("boot"), str)
+                        or type(payload.get("cursor")) is not int or not isinstance(payload.get("events"), list)):
+                    raise ValueError("Invalid event stream")
+                for event in payload["events"]:
+                    if not isinstance(event, dict) or not isinstance(event.get("data"), dict):
+                        raise ValueError("Invalid event")
+                    if event.get("type") == "tag":
+                        tag_id = event["data"].get("tag_id")
+                        if not isinstance(tag_id, str) or not 0 < len(tag_id) <= 255:
+                            raise ValueError("Invalid tag")
+                        registry = dr.async_get(self.hass)
+                        if hasattr(registry, "async_get_device_by_identifier"):
+                            device = registry.async_get_device_by_identifier((DOMAIN, data[CONF_HOST_ID]), self.entry.entry_id)
+                        else:
+                            device = registry.async_get_device(identifiers={(DOMAIN, data[CONF_HOST_ID])})
+                        await tag.async_scan_tag(self.hass, tag_id, device.id if device else None)
+                    elif event.get("type") == "command_failed":
+                        _LOGGER.error("A monitor action failed on %s", self.entry.title)
+                if payload["events"]:
+                    await self.async_refresh()
+                boot, cursor = payload["boot"], payload["cursor"]
+            except (ClientError, TimeoutError, ValueError, KeyError, TypeError):
+                await asyncio.sleep(5)
+
     async def async_close(self):
         """Wait for any in-flight write before unloading."""
         self.closed = True
+        if self._event_task:
+            self._event_task.cancel()
+            try:
+                await self._event_task
+            except asyncio.CancelledError:
+                pass
+            self._event_task = None
         if self._cancel_registry:
             self._cancel_registry()
             self._cancel_registry = None

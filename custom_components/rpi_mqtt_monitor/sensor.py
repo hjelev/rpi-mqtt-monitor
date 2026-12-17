@@ -17,8 +17,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     @callback
     def add_sensors():
-        added.intersection_update(runtime.descriptions)
-        fresh = set(runtime.descriptions) - added
+        keys = set(runtime.descriptions)
+        if "display_state" in runtime.features:
+            keys.discard("display_state")
+        added.intersection_update(keys)
+        fresh = keys - added
         if fresh:
             added.update(fresh)
             async_add_entities([MonitorSensor(runtime, key) for key in sorted(fresh)])

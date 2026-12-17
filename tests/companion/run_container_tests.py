@@ -33,8 +33,9 @@ def main():
             docker("restart", name)
             docker("exec", "-d", name, "python", "/work/tests/companion/agent_fixture.py")
             docker("exec", name, "python", "/work/tests/companion/test_integration.py", "--verify-restart")
-            docker("exec", name, "python", "-m", "unittest", "discover",
-                   "-s", "/work/tests/companion", "-p", "test_protocol.py", "-v")
+            for pattern in ("test_protocol.py", "test_features.py"):
+                docker("exec", name, "python", "-m", "unittest", "discover",
+                       "-s", "/work/tests/companion", "-p", pattern, "-v")
             print("PASS companion integration container tests")
         finally:
             subprocess.run(["docker", "logs", "--tail", "35", name], check=False, timeout=20)

@@ -1,6 +1,6 @@
 # Home Assistant companion integration
 
-The companion gives each monitored machine one Home Assistant device with registered sensor entities. It connects directly to the monitor; MQTT and Home Assistant access tokens are not required.
+The companion gives each monitored machine one Home Assistant device with registered sensors, binary sensors, buttons and monitor update entities. It connects directly to the monitor; MQTT and Home Assistant access tokens are not required.
 
 ## Setup
 
@@ -32,7 +32,28 @@ Companion mode preserves missing values even when the legacy MQTT configuration 
 
 Each sensor is advertised after its first real reading, so configured but unsupported hardware metrics do not create permanently unavailable entities. Zero and false count as real readings. Once discovered, a sensor remains registered and becomes unavailable on a missing value or offline host. PC voltage is supported when Linux exposes an appropriate hwmon source; the motherboard may require its normal hwmon driver to be loaded.
 
-Scalar readings, disk metrics, additional disk paths, network throughput, session counts and external sensor readings are supported. These are sensor entities. MQTT continues to provide existing power/session/update controls and RFID events; this companion supplies telemetry.
+The companion carries the MQTT feature set directly over the paired connection; no MQTT broker or MQTT client connection is used in this mode:
+
+| Endpoint option | Companion entity or action |
+| --- | --- |
+| Scalar hardware, GPU, disk, network, UPS and external readings | Registered sensors with the same units and attributes |
+| `restart_button`, `shutdown_button`, `suspend_button`, `hibernate_button` | Buttons using the existing host action handlers |
+| `display_control` | On/off buttons and a power binary sensor |
+| `user_sessions`, `session_control` | Session count/details, group control buttons, and `rpi_mqtt_monitor.control_session` for one session |
+| `custom_scripts` | One button per configured script, with its icon and payload |
+| `update`, `git_update` | Native update entity with install/progress/release information, and optional update-available binary sensor |
+| `apt_updates` | Pending APT count; it does not install OS updates |
+| `sleep_state` | Immediate awake/sleeping sensor and connectivity status via the event stream |
+| MFRC522 in `ext_sensors` | Last-tag sensor and native Home Assistant `tag_scanned` events |
+| Optional `ha_updates` | Local HA CLI available-update count, only on supported HA hosts |
+
+A disabled endpoint feature creates no entity. Explicitly disabling a previously enabled option removes its entities through the registry API. Temporary missing readings and connection failures keep enabled entities registered and unavailable. Re-enabling a feature restores its stable unique IDs.
+
+For a single session, call `rpi_mqtt_monitor.control_session` with `entry_id`, `action: lock_session` or `logout_session`, and a `session_id` from the session sensor. Commands are authenticated, advertised only when enabled, bounded, and deduplicated by request ID. The monitor also enforces its existing config gates.
+
+The event channel delivers sleep and update changes immediately and forwards RFID scans without retaining/replaying old scans on reconnect. Before suspend, the monitor waits up to three seconds for HA's event acknowledgement. Wake restores normal collection. Actual sleep/wake requires logind and jeepney, just as MQTT mode does.
+
+The update action uses the normal Git updater and restarts only the monitor process after success. Keep the installation as a real Git checkout with its `rpi_mon_env` virtual environment and a systemd unit using `Restart=always`. Failed Git/pip updates clear progress and keep the running process alive.
 
 Removing the integration entry releases the agent's pairing and removes its descriptions and registered entities. The agent must be reachable to release the pairing. Preserve its identity file when moving or updating it. If the paired Home Assistant installation was lost, stop the monitor and clear only `key_hash` in its private pairing file to permit a new pairing; keep `id` unchanged.
 
@@ -40,7 +61,7 @@ Removing the integration entry releases the agent's pairing and removes its desc
 
 Use **Reconfigure** on a monitor's integration entry to change its address or port. The integration verifies the original device UUID before reusing its pairing key, then reloads the connection. Device/entity identities and user names are preserved; selecting another machine is rejected.
 
-After disabling a metric in the monitor, delete its retired entity in Home Assistant. The integration forgets its stored description so it does not return after reload or restart. A metric still actively sent by the monitor can be discovered again; temporary outages alone never delete entities.
+Restart the monitor after changing its configuration. Explicitly disabled features are removed automatically. An older agent without capability metadata can still have manually deleted retired entities; their stored descriptions are forgotten so they do not return after reload or restart. A metric still actively sent by the monitor can be discovered again; temporary outages alone never delete entities.
 
 ## Existing installations
 
@@ -64,6 +85,8 @@ Match the driver's `name` file and input name. Supported input names are `fanN_i
 - `GET /info`: public discovery metadata (`id`, `name`, `protocol: 1`, `paired`).
 - `POST /pair`: private-network request containing `id` and a generated URL-safe `key`. A new device accepts one key, retrying that same key succeeds, and a different key receives HTTP 409.
 - `GET /readings`: requires the paired bearer key; returns `version: 1`, `device_id`, `age_seconds` and a full `readings` list. HTTP 503 means no collection yet; HTTP 401 means authentication failed.
+- `POST /command`: paired key required; `{command, request_id}` and optional validated `session_id`. Only advertised commands are accepted; an identical retry is acknowledged without executing twice.
+- `GET /events?boot=...&after=...`: paired key required; long-polls a bounded event stream. A new consumer starts at the current cursor, skipping old RFID events. The next request acknowledges the previous cursor. A full reading refresh recovers state after an event gap.
 - `DELETE /pair`: requires the current bearer key and releases pairing.
 
 A reading has a stable `key`, scalar or null `value`, and `attributes` containing metadata such as `friendly_name`, `unit_of_measurement`, `device_class` and `state_class`. The integration validates the complete snapshot before applying it. Duplicate keys, invalid units/classes, nonfinite numbers and invalid timestamp formats reject the snapshot. Up to 512 known reading keys are allowed per host. Payload attributes cannot replace Home Assistant's entity identity or availability.
@@ -77,4 +100,6 @@ python3 tests/companion/run_container_tests.py --image ghcr.io/home-assistant/ho
 docker run --rm -v "$PWD:/github/workspace" ghcr.io/home-assistant/hassfest:latest
 ```
 
-The container harness creates its own temporary Home Assistant configuration and test authentication. It exercises real mDNS discovery, an empty confirmation form, manual address setup, pairing, registered device grouping, user renames, zero/null/omitted readings, offline recovery, options reload, identity persistence across a full restart and removal/unpairing. Agent tests exercise authentication, key persistence, concurrent pairing and malformed requests. It never targets a household Home Assistant instance.
+The container harness creates its own temporary Home Assistant configuration and test authentication. It exercises real mDNS discovery, an empty confirmation form, manual address setup, pairing, registered device grouping, user renames, zero/null/omitted readings, offline recovery, options reload, identity persistence across a full restart and removal/unpairing. The feature test invokes real HA button, session and update services against safe action callbacks; checks progress, disabled-feature removal/re-enabling, sleep acknowledgement and native RFID events. Agent tests exercise authentication, key persistence, concurrent pairing, malformed requests, duplicate-command rejection and updater failure recovery. Host power/session actions are never executed by the tests. It never targets a household Home Assistant instance.
+
+An SSD behind a bridge that misreports `/sys/block/.../queue/rotational` can be explicitly selected with `ssd_devices = ["sde"]`, after verifying its identity and non-rotational status with `smartctl`. This does not probe or wake unrelated rotational disks.
