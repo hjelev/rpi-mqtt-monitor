@@ -78,7 +78,7 @@ def ensure_git_safe_directory(script_dir):
 
 def check_git_version_remote(script_dir):
     ensure_git_safe_directory(script_dir)
-    full_cmd = "/usr/bin/git -C {} ls-remote --tags origin | awk -F'/' '{{print $3}}' | sort -V | tail -n 1".format(script_dir)
+    full_cmd = "/usr/bin/git -C {} ls-remote --tags --refs origin | awk -F'/' '{{print $3}}' | sort -V | tail -n 1".format(script_dir)
     try:
         proc = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         out, err = proc.communicate()
