@@ -78,7 +78,7 @@ def ensure_git_safe_directory(script_dir):
 
 def check_git_version_remote(script_dir):
     ensure_git_safe_directory(script_dir)
-    full_cmd = "/usr/bin/git -C {} ls-remote --tags origin | awk -F'/' '{{print $3}}' | sort -V | tail -n 1".format(script_dir)
+    full_cmd = "/usr/bin/git -C {} ls-remote --tags --refs origin | awk -F'/' '{{print $3}}' | sort -V | tail -n 1".format(script_dir)
     try:
         proc = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         out, err = proc.communicate()
@@ -117,15 +117,16 @@ def update_config_version(version, script_dir):
 def install_requirements(script_dir):
     main_dir_path = os.path.dirname(script_dir)
     requirements_path = os.path.join(main_dir_path, 'requirements.txt')
-    activate_script = os.path.join(main_dir_path, 'rpi_mon_env' ,'bin', 'activate')
-    command = f"source {activate_script} && pip install -q -r {requirements_path}"
-
     try:
-        subprocess.run(command, shell=True, check=True, executable='/bin/bash')
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", "-r", requirements_path],
+            check=True, timeout=600,
+        )
         print("Requirements installed successfully.")
-    except subprocess.CalledProcessError as e:
+        return True
+    except (subprocess.SubprocessError, OSError) as e:
         print(f"An error occurred while installing requirements: {e}")
-        sys.exit(1)
+        return False
 
 
 def do_update(script_dir, version=config.version, git_update=True, config_update=True,
@@ -143,17 +144,28 @@ def do_update(script_dir, version=config.version, git_update=True, config_update
         print(":: Updating git repository", script_dir)
         ensure_git_safe_directory(script_dir)
         try:
-            result = subprocess.run(['/usr/bin/git', '-C', script_dir, 'pull'],
+            result = subprocess.run(['/usr/bin/git', '-C', script_dir, 'pull', '--ff-only', '--autostash'],
                                     check=True, universal_newlines=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             print(result.stdout)
+            # Autostash can leave conflicts while git pull itself returns success.
+            conflicts = subprocess.run(
+                ['/usr/bin/git', '-C', script_dir, 'diff', '--name-only', '--diff-filter=U'],
+                check=True, universal_newlines=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            if conflicts.stdout.strip():
+                print(":: Local configuration conflicts need resolving before updating: "
+                      + conflicts.stdout.strip())
+                return False
         except subprocess.CalledProcessError as e:
             # Surface the failure (visible in journalctl) instead of letting the
             # exception kill the caller thread silently, and abort the update.
             print(":: git pull failed: {}".format((e.stderr or e.stdout or str(e)).strip()))
             return False
         report(30)
-        install_requirements(script_dir)
+        if not install_requirements(script_dir):
+            return False
         report(70)
 
     if display_config_differences(script_dir + '/config.py', script_dir + '/config.py.example') and config_update:
