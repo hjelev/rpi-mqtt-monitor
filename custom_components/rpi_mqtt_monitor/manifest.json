@@ -14,7 +14,7 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/hjelev/rpi-mqtt-monitor/issues",
   "requirements": [],
-  "version": "0.3.0",
+  "version": "0.3.1",
   "zeroconf": [
     "_rpimonitor._tcp.local."
   ]

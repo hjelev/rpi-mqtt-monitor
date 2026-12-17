@@ -14,7 +14,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class MonitorBinarySensor(MonitorEntity, BinarySensorEntity):
     @property
     def name(self):
-        return {"status": "Status", "git_update": "Monitor update available",
+        if self.key in self.runtime.entry.data.get("mqtt_entity_names", {}):
+            return self.runtime.entry.data["mqtt_entity_names"][self.key]
+        return {"status": "Status", "git_update": "RPi MQTT Monitor",
                 "display_state": "Display"}[self.key]
 
     @property

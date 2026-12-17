@@ -29,7 +29,8 @@ def is_pairing_address(address):
 class CompanionServer:
     """Advertise one monitor and serve snapshots to its paired HA instance."""
 
-    def __init__(self, name, address, state_path, port=9648):
+    def __init__(self, name, address, state_path, port=9648, mqtt_identity=None):
+        self.mqtt_identity = copy.deepcopy(mqtt_identity)
         self.name = name
         self.address = address
         self.state_path = Path(state_path)
@@ -130,6 +131,8 @@ class CompanionServer:
                     if snapshot is None:
                         self.respond(503, {"error": "Waiting for readings"})
                     else:
+                        if owner.mqtt_identity is not None:
+                            snapshot["mqtt_identity"] = copy.deepcopy(owner.mqtt_identity)
                         snapshot["device_id"] = owner.device_id
                         snapshot["age_seconds"] = age
                         self.respond(200, snapshot)

@@ -16,7 +16,7 @@ class MonitorEntity(Entity):
         self._attr_unique_id = f"{runtime.entry.data[CONF_HOST_ID]}:{key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, runtime.entry.data[CONF_HOST_ID])},
-            name=runtime.entry.title, manufacturer="RPi MQTT Monitor", model="System monitor")
+            name=runtime.entry.data.get("mqtt_device_name", runtime.entry.title), manufacturer="RPi MQTT Monitor", model="System monitor")
 
     async def async_added_to_hass(self):
         self.async_on_remove(async_dispatcher_connect(

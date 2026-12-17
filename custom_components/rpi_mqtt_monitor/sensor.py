@@ -41,7 +41,7 @@ class MonitorSensor(SensorEntity):
         self._attr_unique_id = f"{runtime.entry.data[CONF_HOST_ID]}:{key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, runtime.entry.data[CONF_HOST_ID])},
-            name=runtime.entry.title,
+            name=runtime.entry.data.get("mqtt_device_name", runtime.entry.title),
             manufacturer="RPi MQTT Monitor",
             model="System monitor",
         )
@@ -53,7 +53,7 @@ class MonitorSensor(SensorEntity):
 
     @property
     def name(self):
-        return self.runtime.descriptions.get(self.key, {}).get("friendly_name", self.key.replace("_", " ").title())
+        return self.runtime.entry.data.get("mqtt_entity_names", {}).get(self.key, self.runtime.descriptions.get(self.key, {}).get("friendly_name", self.key.replace("_", " ").title()))
 
     @property
     def available(self):

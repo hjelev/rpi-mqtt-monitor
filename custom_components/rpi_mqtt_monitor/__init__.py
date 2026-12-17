@@ -10,7 +10,7 @@ from aiohttp import ClientError, ClientTimeout
 
 from homeassistant.const import Platform
 from homeassistant.core import callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.components import tag
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import config_validation as cv
@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import CONF_EXPIRE_AFTER, CONF_HOST_ID, DOMAIN, MAX_READINGS
 from .api import AlreadyPaired, CannotConnect, async_pair, base_url
+from .migration import async_migrate_mqtt
 from .protocol import METADATA_KEYS, validate_snapshot
 from .features import validate_features, metric_enabled
 
@@ -51,6 +52,10 @@ async def async_setup_entry(hass, entry):
     await runtime.async_load()
     entry.runtime_data = runtime
     try:
+        await runtime.async_refresh()
+        if not runtime.online and not er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id):
+            raise ConfigEntryNotReady("Waiting for the first authenticated monitor snapshot")
+        await async_migrate_mqtt(hass, entry, runtime)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except Exception:
         await runtime.async_close()
@@ -90,6 +95,7 @@ class MonitorRuntime:
     def __init__(self, hass, entry):
         self.hass = hass
         self.entry = entry
+        self.mqtt_identity = None
         self.descriptions = {}
         self.readings = {}
         self.online = False
@@ -190,6 +196,7 @@ class MonitorRuntime:
                 if age >= seconds:
                     self._expire(dt_util.utcnow())
                     return
+                self.mqtt_identity = payload.get("mqtt_identity")
                 await self.async_publish(readings, age, features)
             except (ClientError, TimeoutError, ValueError, AlreadyPaired, CannotConnect):
                 return

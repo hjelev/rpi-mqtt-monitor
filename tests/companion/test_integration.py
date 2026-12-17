@@ -187,7 +187,9 @@ class IntegrationTests(unittest.TestCase):
                 self.assertTrue(by_key["display_state"].startswith("binary_sensor."))
                 wait_state(self.client, by_key["status"], "on")
                 wait_state(self.client, by_key["display_state"], "on")
-                wait_state(self.client, by_key["git_update"], "on")
+                update_state = wait_state(self.client, by_key["git_update"], "on")
+                self.assertEqual(update_state["attributes"]["friendly_name"],
+                                 "Full-feature Monitor RPi MQTT Monitor")
                 wait_state(self.client, by_key["apt_updates"], "3")
                 self.assertEqual(state(self.client, by_key["user_sessions"])["attributes"]["sessions"][0]["id"], "c42")
                 for name in names:

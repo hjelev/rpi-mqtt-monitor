@@ -3053,6 +3053,7 @@ if __name__ == '__main__':
                 getattr(config, "ha_device_name", None) or socket.gethostname(), get_network_ip(),
                 os.path.join(os.path.dirname(script_dir), ".companion", "pairing.json"),
                 port=getattr(config, "companion_port", 9648),
+                mqtt_identity={"hostname": hostname, "mac": get_mac_address()},
             )
             configure_companion()
             companion_server.start()

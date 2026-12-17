@@ -16,7 +16,7 @@ class MonitorButton(MonitorEntity, ButtonEntity):
 
     @property
     def name(self):
-        return self.description.get("name", self.key.replace("_", " ").title())
+        return self.runtime.entry.data.get("mqtt_entity_names", {}).get(self.key, self.description.get("name", self.key.replace("_", " ").title()))
 
     @property
     def icon(self):

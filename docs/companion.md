@@ -65,9 +65,11 @@ Restart the monitor after changing its configuration. Explicitly disabled featur
 
 ## Existing installations
 
-Companion entities belong to the RPi MQTT Monitor integration; existing MQTT devices remain under MQTT. Display names can simply identify the machine. Each provider has separate entity identities, so Home Assistant may assign a suffixed entity ID if a name is occupied.
+When switching an existing MQTT monitor to companion mode, keep its MQTT registry records until pairing completes. The updated agent sends its legacy MAC identity over the authenticated readings channel. The integration matches exactly one RPi MQTT Monitor device by MAC and manufacturer, unloads only that MQTT device, and transfers each supported metric through Home Assistant's native entity-platform migration API before creating companion entities. The broker and other MQTT devices keep running.
 
-Check dashboard and automation references before retiring older MQTT or direct REST entities. Switching the transport does not automatically migrate those references.
+The transfer keeps the exact entity IDs, registry IDs, original display names, user overrides, icons, areas, labels, and user-disabled settings. Device names and user overrides are retained too. Dashboards and automations continue using the same IDs, and recorder history/statistics remain under those IDs without copying or deleting data. The old MQTT device stays disabled so retained discovery cannot reclaim migrated entities. Endpoint-disabled features are not recreated, and unavailable readings never authorize deleting history.
+
+Ambiguous MAC/metric matches, an existing companion duplicate, or an HA version without the native migration API stop the transfer rather than creating replacement IDs. A failed transfer restores the source records and the old device's previous disabled setting. If the old MQTT records have already been deleted, the integration cannot infer user-chosen IDs or names; restore or reconcile them from a known migration inventory before retiring anything else. Direct REST states have no registry identity to transfer and need separate reconciliation. Keep the monitor's persistent pairing UUID when updating it.
 
 ## Additional Linux hwmon readings
 
