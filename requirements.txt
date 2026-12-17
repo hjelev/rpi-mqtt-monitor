@@ -3,4 +3,5 @@ requests>=2.25,<3
 psutil>=5.8,<7
 jeepney>=0.7,<1
 
-zeroconf>=0.147,<1
+# mDNS parser/cache fixes through CVE-2026-48487.
+zeroconf>=0.149.16,<1
