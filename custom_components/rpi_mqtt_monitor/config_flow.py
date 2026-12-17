@@ -77,7 +77,7 @@ class MonitorConfigFlow(ConfigFlow, domain=DOMAIN):
             port = int(user_input.get("port", 9648))
             try:
                 async with async_get_clientsession(self.hass).get(
-                    base_url(host, port) + "/info", timeout=ClientTimeout(total=5),
+                    base_url(host, port) + "/info", timeout=ClientTimeout(total=5), allow_redirects=False,
                 ) as response:
                     response.raise_for_status()
                     info = await response.json()
@@ -103,6 +103,30 @@ class MonitorConfigFlow(ConfigFlow, domain=DOMAIN):
                                                   mode=selector.NumberSelectorMode.BOX)),
             }),
         )
+
+    async def async_step_reconfigure(self, user_input=None):
+        """Change the address while preserving pairing and entity identities."""
+        entry = self._get_reconfigure_entry()
+        errors = {}
+        if user_input is not None:
+            host, port = user_input["host"].strip(), int(user_input["port"])
+            try:
+                await async_pair(async_get_clientsession(self.hass), host, port,
+                                 entry.data[CONF_HOST_ID], entry.data["pairing_key"])
+            except AlreadyPaired:
+                errors["base"] = "already_paired"
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={"host": host, "port": port})
+        return self.async_show_form(step_id="reconfigure", errors=errors,
+            data_schema=probatio.Schema({
+                probatio.Required("host", default=entry.data["host"]): str,
+                probatio.Required("port", default=entry.data["port"]): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=1, max=65535,
+                                                  mode=selector.NumberSelectorMode.BOX)),
+            }))
 
     @staticmethod
     @callback

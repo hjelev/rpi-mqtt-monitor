@@ -13,6 +13,14 @@
           "host": "Host or IP address",
           "port": "Port"
         }
+      },
+      "reconfigure": {
+        "title": "Change monitor address",
+        "description": "Connect to the same monitor at its new address. Pairing and sensor identities are preserved.",
+        "data": {
+          "host": "Host or IP address",
+          "port": "Port"
+        }
       }
     },
     "error": {
@@ -22,7 +30,8 @@
     "abort": {
       "already_configured": "This monitor is already configured.",
       "unsupported_device": "This monitor uses an unsupported companion protocol.",
-      "use_discovery": "Start companion mode on the monitored machine. Add it from the discovered card in Devices & services."
+      "use_discovery": "Start companion mode on the monitored machine. Add it from the discovered card in Devices & services.",
+      "reconfigure_successful": "Monitor connection updated."
     }
   },
   "options": {

@@ -20,20 +20,20 @@ async def async_pair(session, host, port, device_id, key):
     """Verify the discovered identity and perform an idempotent pairing."""
     url = base_url(host, port)
     try:
-        async with session.get(url + "/info", timeout=ClientTimeout(total=5)) as response:
+        async with session.get(url + "/info", timeout=ClientTimeout(total=5), allow_redirects=False) as response:
             response.raise_for_status()
             info = await response.json()
-        if info.get("id") != device_id or info.get("protocol") != 1:
+        if not isinstance(info, dict) or info.get("id") != device_id or info.get("protocol") != 1:
             raise CannotConnect("Discovery identity changed")
         async with session.post(
             url + "/pair", json={"id": device_id, "key": key},
-            timeout=ClientTimeout(total=5),
+            timeout=ClientTimeout(total=5), allow_redirects=False,
         ) as response:
             if response.status == 409:
                 raise AlreadyPaired()
             response.raise_for_status()
             result = await response.json()
-        if result.get("id") != device_id or result.get("paired") is not True:
+        if not isinstance(result, dict) or result.get("id") != device_id or result.get("paired") is not True:
             raise CannotConnect("Pairing was not confirmed")
     except (ClientError, TimeoutError, ValueError) as err:
         raise CannotConnect() from err

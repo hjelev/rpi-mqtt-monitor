@@ -17,6 +17,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     @callback
     def add_sensors():
+        added.intersection_update(runtime.descriptions)
         fresh = set(runtime.descriptions) - added
         if fresh:
             added.update(fresh)
@@ -27,7 +28,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class MonitorSensor(SensorEntity):
-    """Represent one stable reading from a push snapshot."""
+    """Represent one stable reading from a polled snapshot."""
     _attr_has_entity_name = True
     _attr_should_poll = False
 
@@ -49,7 +50,7 @@ class MonitorSensor(SensorEntity):
 
     @property
     def name(self):
-        return self.runtime.descriptions[self.key].get("friendly_name", self.key.replace("_", " ").title())
+        return self.runtime.descriptions.get(self.key, {}).get("friendly_name", self.key.replace("_", " ").title())
 
     @property
     def available(self):
@@ -70,19 +71,19 @@ class MonitorSensor(SensorEntity):
 
     @property
     def native_unit_of_measurement(self):
-        return self.runtime.descriptions[self.key].get("unit_of_measurement")
+        return self.runtime.descriptions.get(self.key, {}).get("unit_of_measurement")
 
     @property
     def device_class(self):
-        return self.runtime.descriptions[self.key].get("device_class")
+        return self.runtime.descriptions.get(self.key, {}).get("device_class")
 
     @property
     def state_class(self):
-        return self.runtime.descriptions[self.key].get("state_class")
+        return self.runtime.descriptions.get(self.key, {}).get("state_class")
 
     @property
     def icon(self):
-        return self.runtime.descriptions[self.key].get("icon")
+        return self.runtime.descriptions.get(self.key, {}).get("icon")
 
     @property
     def extra_state_attributes(self):

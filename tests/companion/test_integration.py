@@ -230,6 +230,68 @@ class IntegrationTests(unittest.TestCase):
                     remove(self.client, entry)
                 agent.close()
 
+    def test_retired_sensor_delete_survives_reload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            agent = CompanionServer("Cleanup Monitor", "127.0.0.1", Path(directory) / "pairing.json", port=0)
+            agent.update_snapshot(snapshot())
+            agent.start(advertise=False)
+            entry = None
+            try:
+                entry = add_agent(self.client, agent)
+                entities = wait_for(lambda: registered(entry), lambda e: len(e) == 2, "cleanup sensors")
+                retired = next(e["entity_id"] for e in entities if e["unique_id"].endswith(":cpu_temp"))
+                renamed = "sensor.retired_" + uuid.uuid4().hex[:8]
+                ws({"type": "config/entity_registry/update", "entity_id": retired,
+                    "new_entity_id": renamed})
+                agent.update_snapshot({"version": 1, "readings": [snapshot()["readings"][0]]})
+                wait_state(self.client, renamed, "unavailable")
+                ws({"type": "config/entity_registry/remove", "entity_id": renamed})
+                wait_for(lambda: registered(entry), lambda e: len(e) == 1, "retired entry removed")
+                # Give the registry event's storage write time to complete before reload.
+                time.sleep(.5)
+                response = self.client.post(URL + "/api/config/config_entries/entry/" + entry + "/reload", timeout=30)
+                response.raise_for_status()
+                remaining = wait_for(lambda: registered(entry), lambda e: len(e) == 1, "cleanup after reload")
+                self.assertTrue(remaining[0]["unique_id"].endswith(":cpu_load"))
+                self.assertEqual(len(registered(entry)), 1)
+            finally:
+                if entry:
+                    remove(self.client, entry)
+                agent.close()
+
+    def test_reconfigure_preserves_identity_and_rejects_another_device(self):
+        with tempfile.TemporaryDirectory() as directory:
+            agent = CompanionServer("Moved Monitor", "127.0.0.1", Path(directory) / "pairing.json", port=0)
+            foreign = CompanionServer("Other Monitor", "127.0.0.1", Path(directory) / "other.json", port=0)
+            agent.update_snapshot(snapshot()); agent.start(advertise=False); foreign.start(advertise=False)
+            entry = None
+            try:
+                entry = add_agent(self.client, agent)
+                entities = wait_for(lambda: registered(entry), lambda e: len(e) == 2, "move sensors")
+                old_port = agent.port
+                agent.close()
+                agent = CompanionServer("Moved Monitor", "127.0.0.1", Path(directory) / "pairing.json", port=0)
+                agent.update_snapshot(snapshot(6)); agent.start(advertise=False)
+                self.assertNotEqual(agent.port, old_port)
+                response = self.client.post(URL + "/api/config/config_entries/flow", json={
+                    "handler": "rpi_mqtt_monitor", "entry_id": entry}, timeout=30)
+                response.raise_for_status(); flow = response.json()
+                self.assertEqual(flow["step_id"], "reconfigure", flow)
+                wrong = post_flow(self.client, flow, {"host": "127.0.0.1", "port": foreign.port})
+                self.assertEqual(wrong["errors"].get("base"), "cannot_connect", wrong)
+                self.assertFalse(requests.get(f"http://127.0.0.1:{foreign.port}/info", timeout=5).json()["paired"])
+                result = post_flow(self.client, flow, {"host": "127.0.0.1", "port": agent.port})
+                self.assertEqual(result["type"], "abort", result)
+                self.assertEqual(result["reason"], "reconfigure_successful", result)
+                load = next(e["entity_id"] for e in entities if e["unique_id"].endswith(":cpu_load"))
+                wait_state(self.client, load, "6")
+                identity = lambda es: {(e["entity_id"], e["unique_id"], e["device_id"]) for e in es}
+                self.assertEqual(identity(registered(entry)), identity(entities))
+            finally:
+                if entry:
+                    remove(self.client, entry)
+                agent.close(); foreign.close()
+
 
 def persistence(verify=False):
     client = session()
@@ -238,7 +300,13 @@ def persistence(verify=False):
     agent = type("Agent", (), {"device_id": info["id"], "port": info["port"]})()
     if not verify:
         entry = add_agent(client, agent, discovery=True)
-        entities = wait_for(lambda: registered(entry), lambda e: len(e) == 2, "persistent sensors")
+        entities = wait_for(lambda: registered(entry), lambda e: len(e) == 3, "persistent sensors")
+        retired = next(e["entity_id"] for e in entities if e["unique_id"].endswith(":retired"))
+        Path("/config/agent/retired").touch()
+        wait_state(client, retired, "unavailable")
+        ws({"type": "config/entity_registry/remove", "entity_id": retired})
+        entities = wait_for(lambda: registered(entry), lambda e: len(e) == 2, "retired description removed")
+        time.sleep(.5)
         for entity in entities:
             wait_state(client, entity["entity_id"], "0" if entity["unique_id"].endswith(":cpu_load") else "42")
         PERSISTENCE_FILE.write_text(json.dumps({"entry": entry, "entities": entities}))

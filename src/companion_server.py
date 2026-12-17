@@ -18,6 +18,12 @@ SERVICE_TYPE = "_rpimonitor._tcp.local."
 MAX_PAIR_BODY = 4096
 
 
+def is_pairing_address(address):
+    """Allow LAN/loopback and Tailscale's non-public shared-address range."""
+    parsed = ipaddress.ip_address(address)
+    return parsed.is_private or parsed in ipaddress.ip_network("100.64.0.0/10")
+
+
 class CompanionServer:
     """Advertise one monitor and serve snapshots to its paired HA instance."""
 
@@ -94,7 +100,7 @@ class CompanionServer:
                 if self.path != "/pair":
                     self.respond(404, {"error": "Unknown endpoint"})
                     return
-                if not ipaddress.ip_address(self.client_address[0]).is_private:
+                if not is_pairing_address(self.client_address[0]):
                     self.respond(403, {"error": "Pair on the local network"})
                     return
                 try:

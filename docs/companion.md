@@ -36,6 +36,12 @@ Scalar readings, disk metrics, additional disk paths, network throughput, sessio
 
 Removing the integration entry releases the agent's pairing and removes its descriptions and registered entities. The agent must be reachable to release the pairing. Preserve its identity file when moving or updating it. If the paired Home Assistant installation was lost, stop the monitor and clear only `key_hash` in its private pairing file to permit a new pairing; keep `id` unchanged.
 
+## Connection changes and retired sensors
+
+Use **Reconfigure** on a monitor's integration entry to change its address or port. The integration verifies the original device UUID before reusing its pairing key, then reloads the connection. Device/entity identities and user names are preserved; selecting another machine is rejected.
+
+After disabling a metric in the monitor, delete its retired entity in Home Assistant. The integration forgets its stored description so it does not return after reload or restart. A metric still actively sent by the monitor can be discovered again; temporary outages alone never delete entities.
+
 ## Existing installations
 
 Companion entities belong to the RPi MQTT Monitor integration; existing MQTT devices remain under MQTT. Display names can simply identify the machine. Each provider has separate entity identities, so Home Assistant may assign a suffixed entity ID if a name is occupied.

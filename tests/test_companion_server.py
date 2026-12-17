@@ -16,6 +16,7 @@ spec = importlib.util.spec_from_file_location(
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 CompanionServer = module.CompanionServer
+is_pairing_address = module.is_pairing_address
 
 
 class CompanionServerTests(unittest.TestCase):
@@ -38,6 +39,12 @@ class CompanionServerTests(unittest.TestCase):
     def readings(self, key=None):
         return requests.get(self.url + "/readings",
                             headers={"Authorization": "Bearer " + (key or self.key)}, timeout=5)
+
+    def test_lan_and_tailnet_addresses_are_allowed_but_public_sources_are_not(self):
+        for address in ("192.168.1.40", "10.0.0.3", "127.0.0.1", "100.64.0.1", "100.127.255.254"):
+            self.assertTrue(is_pairing_address(address), address)
+        for address in ("8.8.8.8", "1.1.1.1", "100.63.255.255", "100.128.0.1"):
+            self.assertFalse(is_pairing_address(address), address)
 
     def test_pairing_authentication_and_fresh_readings(self):
         self.assertEqual(requests.get(self.url + "/readings", timeout=5).status_code, 401)
