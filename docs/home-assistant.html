@@ -46,11 +46,10 @@
 
       <h2>Home Assistant companion</h2>
       <p>The optional <a href="https://github.com/hjelev/rpi-mqtt-monitor/blob/master/docs/companion.md">companion integration</a>
-        groups API sensor entities under a device for each host. Add a host entry in Home Assistant,
-        then set its permanent ID as <code>hass_companion_id</code> in the monitor's configuration.
-        The guide covers installation, authentication, migration and offline detection.</p>
-
-      <h2>Home Assistant API</h2>
+        provides registered sensor entities grouped under a device for each machine. Select companion mode in the installer
+        or run <code>--hass_companion</code>, then select Add on its discovered Home Assistant card.
+        Pairing needs no Home Assistant access token. On routed networks, add the integration using the monitor's address and port.</p>
+      <h2>Direct REST mode</h2>
       <p>API mode sends readings over HTTP to Home Assistant. Create a long-lived access token
         from your Home Assistant user profile and configure the reachable base URL and token in
         <code>src/config.py</code>:</p>

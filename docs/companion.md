@@ -1,111 +1,59 @@
 # Home Assistant companion integration
 
-The companion gives API-mode readings registered sensor entities, stable unique IDs and one Home Assistant device per monitored host. 
+The companion gives each monitored machine one Home Assistant device with registered sensor entities. It connects directly to the monitor; MQTT and Home Assistant access tokens are not required.
 
-## Install the integration
+## Setup
 
-Copy `custom_components/rpi_mqtt_monitor` from this repository into your Home Assistant configuration directory as `custom_components/rpi_mqtt_monitor`, then restart Home Assistant to load the custom integration.
+1. Copy `custom_components/rpi_mqtt_monitor` into your Home Assistant configuration directory, then restart Home Assistant to load the custom integration. The included `brand` directory contains the project's icon and logo.
+2. Select **Home Assistant companion** in the monitor installer, or run the monitor with `--hass_companion`. This flag runs continuously and enables the local agent on TCP port 9648. Existing MQTT and direct REST modes remain available separately.
+3. Open **Settings → Devices & services** in Home Assistant. On the discovered monitor card, select **Add** and confirm. There are no credentials or pairing codes to create or paste.
 
-In **Settings → Devices & services → Add integration**, choose **RPi MQTT Monitor**. Add one entry per monitored machine.
+On networks where mDNS cannot reach Home Assistant (including routed Tailscale networks), choose **Add integration → RPi MQTT Monitor**, enter the monitor's reachable address and port, then confirm. Allow Home Assistant to reach TCP 9648. Automatic discovery uses `_rpimonitor._tcp.local.` and stays on the local network.
 
-- Choose a permanent host ID, such as `server` or `living-room-pi`. Use 1–64 lowercase letters, numbers, underscores or hyphens, starting with a letter or number. Each machine needs its own ID.
-- Enter the device name you want Home Assistant to display.
-- Set an offline timeout longer than the monitor's publishing interval. The default is 300 seconds. A timeout of at least twice `service_sleep_time` allows for delays.
-
-Host IDs identify configured devices. The endpoint authenticates each request with a Home Assistant bearer token.
-
-## Configure the monitor
-
-Create a long-lived access token from your Home Assistant user profile. Keep it private and restrict access to the monitor's `src/config.py`.
+Optional monitor configuration:
 
 ```python
-hass_host = "http://homeassistant.local:8123"
-hass_token = "YOUR_LONG_LIVED_ACCESS_TOKEN"
-hass_companion_id = "living-room-pi"
+ha_device_name = "Server"  # Defaults to the hostname; no connection-mode suffix.
+companion_port = 9648
+service_sleep_time = 60
 ```
 
-Use the permanent host ID from the integration entry. Use the final HA base URL, including its port when required. HTTPS certificates must be trusted by the monitored machine.
-
-Test a single publish with `rpi-mqtt-monitor --hass_api`. Run continuously with `rpi-mqtt-monitor --service --hass_api`. The existing installer can configure API service mode; set `hass_companion_id` in `config.py` after installation.
-
-The monitor sends one authenticated snapshot per publishing cycle. If the configured companion is unavailable or rejects the request, the monitor reports the error. Service mode tries again on the next publishing cycle.
-
-An empty `hass_companion_id` selects the original direct REST mode.
+Keep `.companion/pairing.json` with the monitor installation. It holds its permanent UUID and a hash of the pairing key, has mode 0600, and is excluded from Git. Home Assistant generates and stores the per-device key during confirmation. No Home Assistant user credential is sent to the monitor. Pairing is intended for trusted private networks; the local HTTP service does not provide TLS. Do not expose its port publicly.
 
 ## Registered sensors and availability
 
-Open the host's integration entry in **Devices & services**. Its readings appear as sensor entities under one device and can be renamed, assigned to areas, disabled and used in dashboards or automations.
+The host's readings appear under its integration device and can be renamed, assigned to areas, disabled and used in dashboards or automations. Identity comes from the permanent UUID and reading key. Hostname changes, device display-name changes, reconnects and Home Assistant restarts preserve identities and user-assigned entity IDs.
 
-Identity comes from the permanent host ID and reading key. A source hostname change, device display-name change, reconnect or HA restart keeps those identities. User-assigned entity IDs also survive subsequent reports.
+Home Assistant polls every 15 seconds. Collection uses the monitor's configured interval. A full snapshot replaces the readings: omitted or null values become unavailable; zero and false are valid. The default offline timeout is 300 seconds, configurable from the integration's options. Set it longer than the collection interval. Snapshot age is measured on the agent so an HTTP server that is responding with stale readings cannot keep the sensors online.
 
-The latest batch is a complete snapshot. A previously known reading omitted from a batch becomes unavailable. A missing value also becomes unavailable, while zero and false values are valid states. If the host stops reporting for the configured timeout, all its sensors become unavailable. A fresh snapshot makes reported readings available again.
+Descriptions are persisted so sensors can be restored after a Home Assistant restart. Values remain unavailable until fresh data arrives. Recorder controls history retention.
 
-Sensor descriptions are stored so registered entities can be restored after an HA restart. They stay unavailable until fresh readings arrive. The description store contains sensor keys and metadata. Home Assistant's recorder controls measurement history and session-attribute retention.
+Scalar readings, disk metrics, additional disk paths, network throughput, session counts and external sensor readings are supported. These are sensor entities. MQTT continues to provide existing power/session/update controls and RFID events; this companion supplies telemetry.
 
-The companion supports the monitor's scalar readings, disk temperature and health metrics, additional disk paths, network throughput, user-session counts, and external sensor readings. All are exposed as sensor entities. MQTT mode continues to provide the monitor's power/session/update controls and RFID scan events.
-
-Removing a host's integration entry removes its registered entities and stored descriptions. Requests for that host then receive HTTP 404.
+Removing the integration entry releases the agent's pairing and removes its descriptions and registered entities. The agent must be reachable to release the pairing. Preserve its identity file when moving or updating it. If the paired Home Assistant installation was lost, stop the monitor and clear only `key_hash` in its private pairing file to permit a new pairing; keep `id` unchanged.
 
 ## Existing installations
 
-Companion entities use the `rpi_mqtt_monitor` integration. Existing MQTT devices and direct REST states have their own identities. Home Assistant may assign a suffixed entity ID if a requested name is already occupied.
+Companion entities belong to the RPi MQTT Monitor integration; existing MQTT devices remain under MQTT. Display names can simply identify the machine. Each provider has separate entity identities, so Home Assistant may assign a suffixed entity ID if a name is occupied.
 
-Before switching an existing host, record the entity IDs used by its dashboards and automations. After the first companion report, inspect the new registry entries and deliberately migrate those references. Check all consumers before removing an older MQTT device or direct REST state. Migrate references and retire the older entries deliberately after verifying their consumers.
+Check dashboard and automation references before retiring older MQTT or direct REST entities. Switching the transport does not automatically migrate those references.
 
-## HTTP protocol
+## Agent protocol
 
-Publish to `POST /api/rpi_mqtt_monitor/<permanent_host_id>` with a Home Assistant bearer token. The host must already have an integration entry.
+- `GET /info`: public discovery metadata (`id`, `name`, `protocol: 1`, `paired`).
+- `POST /pair`: private-network request containing `id` and a generated URL-safe `key`. A new device accepts one key, retrying that same key succeeds, and a different key receives HTTP 409.
+- `GET /readings`: requires the paired bearer key; returns `version: 1`, `device_id`, `age_seconds` and a full `readings` list. HTTP 503 means no collection yet; HTTP 401 means authentication failed.
+- `DELETE /pair`: requires the current bearer key and releases pairing.
 
-```json
-{
-  "version": 1,
-  "readings": [
-    {
-      "key": "cpu_load",
-      "value": 0,
-      "attributes": {
-        "friendly_name": "CPU Load",
-        "unit_of_measurement": "%",
-        "state_class": "measurement"
-      }
-    }
-  ]
-}
-```
-
-Keys remain stable across reports. Values are scalar JSON values or `null`. Device classes, state classes, units, numeric values and date/timestamp formats are validated before the entire snapshot is applied. Timestamps include a timezone. Additional JSON attributes, such as session details, accompany the current reading. Payloads cannot override HA-owned entity identity or availability.
-
-The endpoint accepts up to 512 distinct known reading keys per host and a 1 MiB request body. Duplicate keys or invalid readings reject the whole snapshot.
-
-- HTTP 200 confirms an accepted batch and reports its reading count.
-- HTTP 400 indicates an invalid snapshot or unsupported protocol version.
-- HTTP 401 indicates missing or invalid HA authentication.
-- HTTP 404 indicates an unconfigured or unloaded host.
-- HTTP 413 indicates an oversized body.
-
-The publisher verifies HTTPS certificates and treats redirects as errors. Error messages identify the status and affected entity; keep the final HA URL in the configuration.
+A reading has a stable `key`, scalar or null `value`, and `attributes` containing metadata such as `friendly_name`, `unit_of_measurement`, `device_class` and `state_class`. The integration validates the complete snapshot before applying it. Duplicate keys, invalid units/classes, nonfinite numbers and invalid timestamp formats reject the snapshot. Up to 512 known reading keys are allowed per host. Payload attributes cannot replace Home Assistant's entity identity or availability.
 
 ## Development and validation
 
-The integration is tested against Home Assistant 2026.4 and 2026.12. Its config flow supports the schema-library transition between those releases.
-
-Run the sender tests in an environment with the monitor's requirements installed.
-
 ```sh
 python -m unittest discover -s tests
-```
-
-Run the companion tests on a Linux host using Docker. The harness creates its own temporary HA configuration and authentication, connects from inside its test container, exercises the real config flow, HTTP API and registries, restarts the test instance, and removes the container and temporary configuration afterward.
-
-```sh
 python3 tests/companion/run_container_tests.py
 python3 tests/companion/run_container_tests.py --image ghcr.io/home-assistant/home-assistant:2026.4.0
-```
-
-The suite tests the actual monitor sender, authentication failures, atomic validation, request limits, concurrent updates, new sensors, user-renamed entities, offline recovery, options reload, stable device/entity identities after a full restart, and cleanup after entry removal.
-
-Validate the custom integration with Hassfest.
-
-```sh
 docker run --rm -v "$PWD:/github/workspace" ghcr.io/home-assistant/hassfest:latest
 ```
+
+The container harness creates its own temporary Home Assistant configuration and test authentication. It exercises real mDNS discovery, an empty confirmation form, manual address setup, pairing, registered device grouping, user renames, zero/null/omitted readings, offline recovery, options reload, identity persistence across a full restart and removal/unpairing. Agent tests exercise authentication, key persistence, concurrent pairing and malformed requests. It never targets a household Home Assistant instance.

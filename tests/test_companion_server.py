@@ -1,0 +1,99 @@
+"""Real HTTP tests for device-local automatic pairing."""
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import secrets
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+import requests
+
+spec = importlib.util.spec_from_file_location(
+    "companion_server_tests", Path(__file__).resolve().parents[1] / "src/companion_server.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+CompanionServer = module.CompanionServer
+
+
+class CompanionServerTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.state_path = Path(self.directory.name) / "pairing.json"
+        self.server = CompanionServer("Test Server", "127.0.0.1", self.state_path, port=0)
+        self.server.start(advertise=False)
+        self.url = "http://127.0.0.1:%d" % self.server.port
+        self.key = secrets.token_urlsafe(32)
+
+    def tearDown(self):
+        self.server.close()
+        self.directory.cleanup()
+
+    def pair(self, key=None):
+        return requests.post(self.url + "/pair",
+                             json={"id": self.server.device_id, "key": key or self.key}, timeout=5)
+
+    def readings(self, key=None):
+        return requests.get(self.url + "/readings",
+                            headers={"Authorization": "Bearer " + (key or self.key)}, timeout=5)
+
+    def test_pairing_authentication_and_fresh_readings(self):
+        self.assertEqual(requests.get(self.url + "/readings", timeout=5).status_code, 401)
+        self.assertEqual(self.pair().status_code, 200)
+        self.assertEqual(self.readings().status_code, 503)
+        payload = {"version": 1, "readings": [{"key": "cpu_load", "value": 0}]}
+        self.assertTrue(self.server.update_snapshot(payload))
+        payload["readings"][0]["value"] = 99
+        response = self.readings()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["readings"][0]["value"], 0)
+        self.assertGreaterEqual(response.json()["age_seconds"], 0)
+        self.assertEqual(response.json()["device_id"], self.server.device_id)
+        self.assertEqual(self.readings(secrets.token_urlsafe(32)).status_code, 401)
+
+    def test_pair_retries_and_a_second_owner(self):
+        self.assertEqual(self.pair().status_code, 200)
+        self.assertEqual(self.pair().status_code, 200)
+        self.assertEqual(self.pair(secrets.token_urlsafe(32)).status_code, 409)
+
+    def test_identity_and_pairing_survive_agent_restart(self):
+        self.pair()
+        identity = self.server.device_id
+        self.server.close()
+        self.server = CompanionServer("Renamed Server", "127.0.0.1", self.state_path, port=0)
+        self.server.start(advertise=False)
+        self.url = "http://127.0.0.1:%d" % self.server.port
+        self.assertEqual(self.server.device_id, identity)
+        self.assertEqual(self.readings().status_code, 503)
+        saved = json.loads(self.state_path.read_text())
+        self.assertNotIn(self.key, self.state_path.read_text())
+        self.assertEqual(saved["key_hash"], hashlib.sha256(self.key.encode()).hexdigest())
+        self.assertEqual(self.state_path.stat().st_mode & 0o777, 0o600)
+
+    def test_unpair_requires_ownership_and_allows_new_pairing(self):
+        self.pair()
+        self.assertEqual(requests.delete(self.url + "/pair", timeout=5).status_code, 401)
+        response = requests.delete(self.url + "/pair",
+                                   headers={"Authorization": "Bearer " + self.key}, timeout=5)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.readings().status_code, 401)
+        self.assertEqual(self.pair(secrets.token_urlsafe(32)).status_code, 200)
+
+    def test_concurrent_pairing_has_one_owner(self):
+        keys = [secrets.token_urlsafe(32), secrets.token_urlsafe(32)]
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            statuses = list(executor.map(lambda key: self.pair(key).status_code, keys))
+        self.assertEqual(sorted(statuses), [200, 409])
+
+    def test_malformed_pairing_and_nonfinite_snapshots(self):
+        for payload in ({}, {"id": "wrong", "key": self.key},
+                        {"id": self.server.device_id, "key": "short"}):
+            self.assertEqual(requests.post(self.url + "/pair", json=payload, timeout=5).status_code, 400)
+        self.assertEqual(requests.post(self.url + "/pair", data="x" * 4097, timeout=5).status_code, 400)
+        self.assertFalse(self.server.update_snapshot({"version": 1, "readings": [float("nan")]}))
+
+
+if __name__ == "__main__":
+    unittest.main()

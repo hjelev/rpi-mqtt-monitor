@@ -39,7 +39,7 @@ class MonitorSensor(SensorEntity):
             identifiers={(DOMAIN, runtime.entry.data[CONF_HOST_ID])},
             name=runtime.entry.title,
             manufacturer="RPi MQTT Monitor",
-            model="API monitor",
+            model="System monitor",
         )
 
     async def async_added_to_hass(self):

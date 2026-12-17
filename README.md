@@ -256,11 +256,11 @@ The auto-created device groups all readings, controls (restart, shutdown, update
 
 ### Home Assistant companion
 
-For registered API sensor entities grouped under a device for each host, install the optional [Home Assistant companion integration](docs/companion.md). Set its permanent host ID as `hass_companion_id` in the monitor's config.
+For registered sensor entities grouped under a device for each host, install the optional [Home Assistant companion integration](docs/companion.md) and select companion mode in the installer (or run `--hass_companion`). Select **Add** on its discovered card in Home Assistant. Pairing is automatic; no Home Assistant token is required. For routed networks, add the integration using the monitor's address and port.
 
 ### Home Assistant API
 
-With `hass_companion_id` left empty, API mode publishes readings directly to Home Assistant's REST state endpoint. It requires a Home Assistant URL reachable from the monitored machine and a long-lived access token.
+The separate `--hass_api` mode publishes readings directly to Home Assistant's REST state endpoint. It requires a Home Assistant URL reachable from the monitored machine and a long-lived access token.
 
 1. Open your Home Assistant user profile, find **Long-Lived Access Tokens**, and create a token for this monitor. Copy it when it is shown.
 2. Set these values in `src/config.py`:

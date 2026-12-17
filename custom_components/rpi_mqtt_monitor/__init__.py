@@ -1,58 +1,61 @@
-"""Receive authenticated host snapshots and manage registered sensor devices."""
+"""Poll authenticated host snapshots and manage registered sensor devices."""
 import asyncio
 from datetime import timedelta
-import json
+import logging
+import math
 
-from homeassistant.components.http import HomeAssistantView
+from aiohttp import ClientError, ClientTimeout
+
 from homeassistant.const import Platform
 from homeassistant.core import callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.event import async_track_point_in_utc_time, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_EXPIRE_AFTER, CONF_HOST_ID, DOMAIN, MAX_BODY_SIZE, MAX_READINGS
+from .const import CONF_EXPIRE_AFTER, CONF_HOST_ID, DOMAIN, MAX_READINGS
+from .api import AlreadyPaired, CannotConnect, async_pair, base_url
 from .protocol import METADATA_KEYS, validate_snapshot
 
 PLATFORMS = [Platform.SENSOR]
-CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-
-
-async def async_setup(hass, config):
-    """Register the authenticated HTTP endpoint once."""
-    hass.data[DOMAIN] = {}
-    hass.http.register_view(MonitorView())
-    return True
-
+_LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass, entry):
     """Restore sensor descriptions before loading the sensor platform."""
     runtime = MonitorRuntime(hass, entry)
     await runtime.async_load()
     entry.runtime_data = runtime
-    hass.data[DOMAIN][entry.data[CONF_HOST_ID]] = runtime
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except Exception:
-        hass.data[DOMAIN].pop(entry.data[CONF_HOST_ID], None)
         await runtime.async_close()
         raise
+    runtime.start()
+    await runtime.async_refresh()
     return True
 
 
 async def async_unload_entry(hass, entry):
-    """Stop expiry callbacks and release the host route when unloaded."""
+    """Stop expiry callbacks and release the host runtime when unloaded."""
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     runtime = entry.runtime_data
     await runtime.async_close()
-    hass.data[DOMAIN].pop(entry.data[CONF_HOST_ID], None)
     return True
 
 
 async def async_remove_entry(hass, entry):
-    """Delete the host's stored descriptions when its entry is removed."""
+    """Release the device pairing and remove stored sensor descriptions."""
+    try:
+        async with async_get_clientsession(hass).delete(
+            base_url(entry.data["host"], entry.data["port"]) + "/pair",
+            headers={"Authorization": "Bearer " + entry.data["pairing_key"]},
+            timeout=ClientTimeout(total=5),
+        ) as response:
+            response.raise_for_status()
+    except (ClientError, TimeoutError):
+        _LOGGER.warning("Could not release pairing for %s while removing it", entry.title)
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}", private=True,
                 atomic_writes=True).async_remove()
 
@@ -69,17 +72,56 @@ class MonitorRuntime:
         self.closed = False
         self.signal = f"{DOMAIN}_{entry.entry_id}"
         self._lock = asyncio.Lock()
+        self._refresh_lock = asyncio.Lock()
+        self._cancel_poll = None
         self._cancel_expiry = None
         self._store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}",
                             private=True, atomic_writes=True)
 
     async def async_load(self):
-        """Restore identities with unavailable values until the next push."""
+        """Restore identities with unavailable values until fresh readings arrive."""
         if stored := await self._store.async_load():
             readings = validate_snapshot(stored)
             self.descriptions = {key: item["attributes"] for key, item in readings.items()}
 
-    async def async_publish(self, readings):
+    @callback
+    def start(self):
+        """Poll the local companion API."""
+        self._cancel_poll = async_track_time_interval(
+            self.hass, self.async_refresh, timedelta(seconds=15))
+
+    async def async_refresh(self, now=None):
+        """Fetch fresh, authenticated readings without overlapping polls."""
+        if self.closed or self._refresh_lock.locked():
+            return
+        async with self._refresh_lock:
+            data = self.entry.data
+            session = async_get_clientsession(self.hass)
+            url = base_url(data["host"], data["port"]) + "/readings"
+            headers = {"Authorization": "Bearer " + data["pairing_key"]}
+            try:
+                async with session.get(url, headers=headers, timeout=ClientTimeout(total=5)) as response:
+                    if response.status == 401:
+                        await async_pair(session, data["host"], data["port"],
+                                         data[CONF_HOST_ID], data["pairing_key"])
+                        return
+                    response.raise_for_status()
+                    payload = await response.json()
+                if payload.get("device_id") != data[CONF_HOST_ID]:
+                    return
+                age = payload.get("age_seconds")
+                if not isinstance(age, (int, float)) or isinstance(age, bool) or not math.isfinite(age) or age < 0:
+                    return
+                readings = validate_snapshot(payload)
+                seconds = self.entry.options.get(CONF_EXPIRE_AFTER, data[CONF_EXPIRE_AFTER])
+                if age >= seconds:
+                    self._expire(dt_util.utcnow())
+                    return
+                await self.async_publish(readings, age)
+            except (ClientError, TimeoutError, ValueError, AlreadyPaired, CannotConnect):
+                return
+
+    async def async_publish(self, readings, age=0):
         """Apply a validated full snapshot atomically."""
         async with self._lock:
             if self.closed:
@@ -104,7 +146,7 @@ class MonitorRuntime:
             seconds = self.entry.options.get(
                 CONF_EXPIRE_AFTER, self.entry.data[CONF_EXPIRE_AFTER])
             self._cancel_expiry = async_track_point_in_utc_time(
-                self.hass, self._expire, dt_util.utcnow() + timedelta(seconds=seconds))
+                self.hass, self._expire, dt_util.utcnow() + timedelta(seconds=seconds-age))
             async_dispatcher_send(self.hass, self.signal)
 
     @callback
@@ -116,32 +158,12 @@ class MonitorRuntime:
 
     async def async_close(self):
         """Wait for any in-flight write before unloading."""
-        async with self._lock:
+        self.closed = True
+        if self._cancel_poll:
+            self._cancel_poll()
+            self._cancel_poll = None
+        async with self._refresh_lock, self._lock:
             self.closed = True
             if self._cancel_expiry:
                 self._cancel_expiry()
                 self._cancel_expiry = None
-
-
-class MonitorView(HomeAssistantView):
-    """Accept snapshots only for explicitly configured hosts."""
-    url = "/api/rpi_mqtt_monitor/{host_id}"
-    name = "api:rpi_mqtt_monitor"
-    requires_auth = True
-
-    async def post(self, request, host_id):
-        hass = request.app["hass"]
-        runtime = hass.data[DOMAIN].get(host_id)
-        if runtime is None:
-            return self.json({"error": "Host is not configured"}, status_code=404)
-        try:
-            body = bytearray()
-            async for chunk in request.content.iter_chunked(65536):
-                body.extend(chunk)
-                if len(body) > MAX_BODY_SIZE:
-                    return self.json({"error": "Payload too large"}, status_code=413)
-            readings = validate_snapshot(json.loads(body))
-            await runtime.async_publish(readings)
-        except (ValueError, UnicodeError, RecursionError):
-            return self.json({"error": "Invalid snapshot"}, status_code=400)
-        return self.json({"accepted": len(readings)})

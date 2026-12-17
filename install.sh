@@ -458,12 +458,14 @@ update_config() {
     printf "  ${BOLD}Select connection type:${R}\n"
     printf "  ${CYAN}[1]${R}  Home Assistant API\n"
     printf "  ${CYAN}[2]${R}  MQTT  ${CYAN}(default)${R}\n\n"
-    ask "Your choice [1 or 2]: "
+    printf "  ${CYAN}[3]${R}  Home Assistant companion (auto-discovered)\n\n"
+    ask "Your choice [1, 2 or 3]: "
     read choice
     printf "\n"
 
     case $choice in
         1)  hass_api_configuration ;;
+        3)  hass_api=" --hass_companion"; finish_message="Home Assistant companion" ;;
         2|"") mqtt_configuration ;;
         *)  print_yellow "Invalid choice — defaulting to MQTT."
             mqtt_configuration ;;
@@ -578,6 +580,10 @@ main() {
     update_config
     create_shortcut
 
+    if [ "$hass_api" = " --hass_companion" ]; then
+        print_info "Companion discovery uses a continuous systemd service."
+        set_service
+    else
     printf "\n"
     if [ "$service_recommended" = "1" ]; then
         print_info "Display control and the sleep state sensor need the systemd service (cron cannot)."
@@ -601,6 +607,8 @@ main() {
             *) print_yellow "Please enter c for cron or s for service." ;;
         esac
     done
+
+    fi
 
     printf "\n${BCYAN}╔${LINE_D}╗${R}\n"
     printf "${BCYAN}║${R}${BOLD}%s${R}${BCYAN}║${R}\n" \

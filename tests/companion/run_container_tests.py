@@ -20,7 +20,7 @@ def main():
     def docker(*arguments, timeout=180):
         subprocess.run(["docker", *arguments], check=True, timeout=timeout)
     with tempfile.TemporaryDirectory(prefix="rpi-companion-ha-") as directory:
-        Path(directory, "configuration.yaml").write_text("http:\napi:\nconfig:\nonboarding:\n")
+        Path(directory, "configuration.yaml").write_text("http:\napi:\nconfig:\nonboarding:\nzeroconf:\n")
         try:
             docker("run", "-d", "--name", name,
                    "-v", directory + ":/config",
@@ -28,8 +28,10 @@ def main():
                    "-v", str(root) + ":/work:ro", args.image)
             docker("exec", name, "python", "-m", "unittest", "discover", "-s", "/work/tests")
             docker("exec", name, "python", "/work/tests/companion/test_integration.py")
+            docker("exec", "-d", name, "python", "/work/tests/companion/agent_fixture.py")
             docker("exec", name, "python", "/work/tests/companion/test_integration.py", "--prepare-restart")
             docker("restart", name)
+            docker("exec", "-d", name, "python", "/work/tests/companion/agent_fixture.py")
             docker("exec", name, "python", "/work/tests/companion/test_integration.py", "--verify-restart")
             docker("exec", name, "python", "-m", "unittest", "discover",
                    "-s", "/work/tests/companion", "-p", "test_protocol.py", "-v")

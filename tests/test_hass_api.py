@@ -175,36 +175,37 @@ class APIEntryPointTests(unittest.TestCase):
         self.run_once(service=True, success=False)
 
 class CompanionSenderTests(unittest.TestCase):
-    def test_single_authenticated_snapshot_uses_stable_keys(self):
-        with patch.object(config, "hass_companion_id", "stable-host"), \
-                patch.object(monitor, "hostname", "old-name"), \
-                patch.object(monitor, "_post_to_home_assistant", return_value=True) as post:
+    def test_discovery_mode_caches_stable_reading_keys(self):
+        server = Mock()
+        server.update_snapshot.return_value = True
+        with patch.object(monitor, "companion_server", server), \
+                patch.object(monitor, "hostname", "old-name"):
             self.assertTrue(monitor.publish_to_hass_api({"cpu_load": 0, "user_sessions": []}))
-        path, payload, description, session = post.call_args.args
-        self.assertEqual(path, "/api/rpi_mqtt_monitor/stable-host")
-        self.assertEqual(payload["version"], 1)
+        payload = server.update_snapshot.call_args.args[0]
         self.assertEqual([r["key"] for r in payload["readings"]], ["cpu_load", "user_sessions"])
-        self.assertEqual([r["value"] for r in payload["readings"]], [0, 0])
-        with patch.object(config, "hass_companion_id", "stable-host"), \
-                patch.object(monitor, "hostname", "renamed-host"), \
-                patch.object(monitor, "_post_to_home_assistant", return_value=True) as renamed:
+        with patch.object(monitor, "companion_server", server), \
+                patch.object(monitor, "hostname", "new-name"):
             monitor.publish_to_hass_api({"cpu_load": 0, "user_sessions": []})
-        self.assertEqual(renamed.call_args.args[0], path)
-        self.assertEqual(renamed.call_args.args[1], payload)
+        self.assertEqual(server.update_snapshot.call_args.args[0], payload)
 
-    def test_failed_companion_does_not_fall_back_to_unregistered_states(self):
-        with patch.object(config, "hass_companion_id", "stable-host"), \
-                patch.object(monitor, "_post_to_home_assistant", return_value=False) as post, \
-                patch.object(monitor, "send_sensor_data_to_home_assistant") as legacy:
-            self.assertFalse(monitor.publish_to_hass_api({"cpu_load": 0}))
-        post.assert_called_once()
-        legacy.assert_not_called()
-
-    def test_invalid_host_id_is_rejected_without_a_request(self):
-        with patch.object(config, "hass_companion_id", "../other-host"), \
-                patch.object(monitor, "_post_to_home_assistant") as post:
+    def test_companion_uses_no_ha_credentials_or_rest_posts(self):
+        server = Mock()
+        server.update_snapshot.return_value = False
+        with patch.object(monitor, "companion_server", server), \
+                patch.object(config, "hass_host", "your_hass_host"), \
+                patch.object(config, "hass_token", "your_hass_token"), \
+                patch.object(monitor.requests, "post") as post, \
+                patch.object(monitor.requests, "Session") as session:
             self.assertFalse(monitor.publish_to_hass_api({"cpu_load": 0}))
         post.assert_not_called()
+        session.assert_not_called()
+
+    def test_companion_cli_enables_continuous_api_mode(self):
+        with patch.object(sys, "argv", ["rpi-mqtt-monitor", "--hass_companion"]):
+            args = monitor.parse_arguments()
+        self.assertTrue(args.hass_companion)
+        self.assertTrue(args.hass_api)
+        self.assertTrue(args.service)
 
     def test_external_sensor_readings_are_flattened(self):
         values = {"ext_sensors": [
@@ -212,15 +213,14 @@ class CompanionSenderTests(unittest.TestCase):
             ("Humidity", "sht21", "2", (20, 0)),
             ("Door Reader", "mfrc522", "3", None),
         ]}
-        with patch.object(config, "hass_companion_id", "stable-host"), \
-                patch.object(monitor, "_post_to_home_assistant", return_value=True) as post:
+        server = Mock()
+        server.update_snapshot.return_value = True
+        with patch.object(monitor, "companion_server", server):
             self.assertTrue(monitor.publish_to_hass_api(values))
-        readings = post.call_args.args[1]["readings"]
+        readings = server.update_snapshot.call_args.args[0]["readings"]
         self.assertEqual({r["key"]: r["value"] for r in readings}, {
-            "ds18b20_status_room_temp": 0,
-            "sht21_temp_status_humidity": 20,
-            "sht21_hum_status_humidity": 0,
-            "mfrc522_door_reader": None,
+            "ds18b20_status_room_temp": 0, "sht21_temp_status_humidity": 20,
+            "sht21_hum_status_humidity": 0, "mfrc522_door_reader": None,
         })
 
 

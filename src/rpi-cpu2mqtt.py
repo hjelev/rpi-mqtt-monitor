@@ -1595,22 +1595,16 @@ def _disk_detail_name(key):
 
 def publish_to_hass_api(monitored_values):
     readings = list(_hass_api_readings(monitored_values))
-    host_id = getattr(config, "hass_companion_id", "")
+    if companion_server is not None:
+        prefix = f"sensor.{hostname.replace('-', '_')}_"
+        return companion_server.update_snapshot({
+            "version": 1,
+            "readings": [
+                {"key": entity_id[len(prefix):], "value": value, "attributes": attributes}
+                for entity_id, value, attributes in readings
+            ],
+        })
     with requests.Session() as session:
-        if host_id:
-            if not isinstance(host_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", host_id):
-                print("Invalid hass_companion_id; use the permanent host ID from the companion integration.")
-                return False
-            prefix = f"sensor.{hostname.replace('-', '_')}_"
-            payload = {
-                "version": 1,
-                "readings": [
-                    {"key": entity_id.removeprefix(prefix), "value": value, "attributes": attributes}
-                    for entity_id, value, attributes in readings
-                ],
-            }
-            return _post_to_home_assistant(
-                f"/api/rpi_mqtt_monitor/{host_id}", payload, f"host {host_id}", session)
         results = [
             send_sensor_data_to_home_assistant(entity_id, value, attributes, session=session)
             for entity_id, value, attributes in readings
@@ -1968,6 +1962,9 @@ def parse_arguments():
         prog='rpi-mqtt-monitor',
         description='Monitor CPU load, temperature, frequency, free space, etc., and publish the data to an MQTT server or Home Assistant API.'
     )
+    parser.add_argument('--hass_companion', action='store_true',
+                        help='advertise a companion for automatic Home Assistant discovery and pairing',
+                        default=False)
     parser.add_argument('-H', '--hass_api', action='store_true',  help='send readings via Home Assistant API (not via MQTT)', default=False)
     parser.add_argument('-d', '--display',  action='store_true',  help='display values on screen', default=False)
     parser.add_argument('-s', '--service',  action='store_true',  help='run script as a service, sleep interval is configurable in config.py', default=False)
@@ -1977,6 +1974,9 @@ def parse_arguments():
     parser.add_argument('-c', '--config', action='store_true', help='open the interactive TUI configurator and exit', default=False)
     parser.add_argument('--uninstall', action='store_true', help='uninstall rpi-mqtt-monitor and remove all related files')
     args = parser.parse_args()
+    if args.hass_companion:
+        args.hass_api = True
+        args.service = True
 
     if args.config:
         import configurator
@@ -2382,7 +2382,7 @@ def gather_and_send_info():
                 print("Error writing to output file:", e)
 
         if args.hass_api:
-            if config.hass_host != "your_hass_host" and config.hass_token != "your_hass_token":
+            if getattr(args, "hass_companion", False) or (config.hass_host != "your_hass_host" and config.hass_token != "your_hass_token"):
                 if not publish_to_hass_api(monitored_values) and not args.service:
                     sys.exit(1)
             else:
@@ -2833,6 +2833,7 @@ exit_flag = False
 thread1 = None
 thread2 = None
 client = None
+companion_server = None
 stop_event = threading.Event()
 # Set while the system is suspending/suspended (sleep_state feature).
 system_sleeping = threading.Event()
@@ -2854,6 +2855,19 @@ if __name__ == '__main__':
         sys.exit(0)
 
     if args.service:
+        if args.hass_companion:
+            import atexit
+            import signal
+            from companion_server import CompanionServer
+            companion_server = CompanionServer(
+                getattr(config, "ha_device_name", None) or socket.gethostname(), get_network_ip(),
+                os.path.join(os.path.dirname(script_dir), ".companion", "pairing.json"),
+                port=getattr(config, "companion_port", 9648),
+            )
+            companion_server.start()
+            atexit.register(companion_server.close)
+            signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+            print("Companion advertised. Add this monitor from Home Assistant's discovered card.")
         if not args.hass_api:
             client = start_service_client()
 
