@@ -223,8 +223,10 @@ class CompanionSenderTests(unittest.TestCase):
         session.assert_not_called()
 
     def test_companion_cli_enables_continuous_api_mode(self):
-        with patch.object(sys, "argv", ["rpi-mqtt-monitor", "--hass_companion"]):
+        with patch.object(sys, "argv", ["rpi-mqtt-monitor", "--hass_companion"]), \
+                patch.object(config, "use_availability", False):
             args = monitor.parse_arguments()
+            self.assertTrue(config.use_availability)
         self.assertTrue(args.hass_companion)
         self.assertTrue(args.hass_api)
         self.assertTrue(args.service)

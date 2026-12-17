@@ -1977,6 +1977,9 @@ def parse_arguments():
     if args.hass_companion:
         args.hass_api = True
         args.service = True
+        # Registered sensors have native availability. Preserve missing values
+        # instead of legacy zero fallbacks that fabricate supported hardware.
+        config.use_availability = True
 
     if args.config:
         import configurator
