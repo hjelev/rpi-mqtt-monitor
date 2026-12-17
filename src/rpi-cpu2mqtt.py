@@ -1615,6 +1615,11 @@ def publish_to_hass_api(monitored_values):
 def _hass_api_readings(monitored_values):
     """Yield existing API entity IDs, values and attributes for each reading."""
     for param, value in monitored_values.items():
+        if param == 'hwmon_sensors':
+            for key, reading in value.items():
+                yield (f"sensor.{hostname.replace('-', '_')}_{key}",
+                       reading["value"], reading["attributes"])
+            continue
         if param == 'user_sessions':
             attributes = config_json('user_sessions', '0', True)
             if value is not None:
@@ -2262,6 +2267,40 @@ def collect_disk_details():
     return details
 
 
+def collect_hwmon_sensors():
+    """Read explicitly configured hwmon inputs by chip name, not hwmon index."""
+    readings = {}
+    for entry in getattr(config, "hwmon_sensors", []) or []:
+        chip = entry.get("chip", "")
+        sensor = entry.get("input", "")
+        key = entry.get("key", "")
+        if not re.fullmatch(r"[a-z0-9_]+", key) or not re.fullmatch(
+                r"(?:fan|temp|in)[0-9]+_input", sensor):
+            continue
+        matches = []
+        for directory in glob.glob('/sys/class/hwmon/hwmon*'):
+            try:
+                with open(os.path.join(directory, "name")) as stream:
+                    if stream.read().strip() == chip:
+                        matches.append(directory)
+            except OSError:
+                continue
+        value = None
+        if len(matches) == 1:
+            path = os.path.join(matches[0], sensor)
+            value = _read_sysfs_num(path, float(entry.get("scale", 1)), 3)
+            fault = path[:-len("_input")] + "_fault"
+            if os.path.exists(fault) and _read_sysfs_num(fault) != 0:
+                value = None
+        attrs = {"friendly_name": entry.get("name", key), "state_class": "measurement"}
+        if entry.get("unit"):
+            attrs["unit_of_measurement"] = entry["unit"]
+        if entry.get("device_class"):
+            attrs["device_class"] = entry["device_class"]
+        readings[key] = {"value": value, "attributes": attrs}
+    return readings
+
+
 def collect_monitored_values():
     monitored_values = {}
 
@@ -2359,6 +2398,9 @@ def collect_monitored_values():
             if getattr(config, "amd_gpu_" + k, False):
                 value = gpu.get(k)
                 monitored_values["amd_gpu_" + k] = value if value is not None else (None if config.use_availability else 0)
+
+    if getattr(config, "hwmon_sensors", None) and getattr(args, "hass_api", False):
+        monitored_values["hwmon_sensors"] = collect_hwmon_sensors()
 
     return monitored_values
 

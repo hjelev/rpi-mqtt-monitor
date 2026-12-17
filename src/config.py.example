@@ -263,3 +263,10 @@ def get_content_outputfile():
     ds18b20_temp = round(float(ext_sensors[0][3]), 1) 
     return f"T: {sht21_temp} 'C; H: {sht21_hum} %% ; T-Rpi: {ds18b20_temp} 'C"
 
+
+# Optional explicit Linux hwmon inputs for Home Assistant companion / REST mode.
+# Chip names remain stable when Linux renumbers /sys/class/hwmon/hwmonX.
+# Drivers must expose a verified source; do not infer labels/scales from raw EC data.
+hwmon_sensors = []
+# hwmon_sensors = [{"chip": "dnb20_ec", "input": "fan1_input",
+#                   "key": "cpu_fan_speed", "name": "CPU fan speed", "unit": "rpm"}]

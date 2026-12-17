@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import threading
+import tempfile
 import types
 import unittest
 from contextlib import redirect_stdout
@@ -173,6 +174,34 @@ class APIEntryPointTests(unittest.TestCase):
 
     def test_service_continues_after_publish_failure(self):
         self.run_once(service=True, success=False)
+
+class HwmonInputTests(unittest.TestCase):
+    def test_stable_chip_selection_and_fault_availability(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "hwmon42"; root.mkdir()
+            (root / "name").write_text("dnb20_ec")
+            (root / "fan1_input").write_text("1947")
+            entries = [{"chip": "dnb20_ec", "input": "fan1_input", "key": "cpu_fan_speed",
+                        "name": "CPU fan speed", "unit": "rpm"}]
+            with patch.object(config, "hwmon_sensors", entries), \
+                    patch.object(monitor.glob, "glob", return_value=[str(root)]):
+                readings = monitor.collect_hwmon_sensors()
+                self.assertEqual(readings["cpu_fan_speed"]["value"], 1947)
+                self.assertEqual(readings["cpu_fan_speed"]["attributes"]["unit_of_measurement"], "rpm")
+                (root / "fan1_fault").write_text("1")
+                self.assertIsNone(monitor.collect_hwmon_sensors()["cpu_fan_speed"]["value"])
+                rows = list(monitor._hass_api_readings({"hwmon_sensors": readings}))
+                self.assertTrue(rows[0][0].endswith("_cpu_fan_speed"))
+
+    def test_missing_chip_and_invalid_input_never_read_arbitrary_paths(self):
+        entries = [{"chip": "dnb20_ec", "input": "fan1_input", "key": "cpu_fan_speed"},
+                   {"chip": "bad", "input": "../../etc/passwd", "key": "bad"}]
+        with patch.object(config, "hwmon_sensors", entries), \
+                patch.object(monitor.glob, "glob", return_value=[]):
+            readings = monitor.collect_hwmon_sensors()
+        self.assertEqual(list(readings), ["cpu_fan_speed"])
+        self.assertIsNone(readings["cpu_fan_speed"]["value"])
+
 
 class VoltageSourceTests(unittest.TestCase):
     def test_libsensors_vcore_without_sysfs_labels(self):

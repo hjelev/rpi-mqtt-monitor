@@ -42,6 +42,17 @@ Companion entities belong to the RPi MQTT Monitor integration; existing MQTT dev
 
 Check dashboard and automation references before retiring older MQTT or direct REST entities. Switching the transport does not automatically migrate those references.
 
+## Additional Linux hwmon readings
+
+A supported driver can expose additional read-only inputs. Configure them explicitly in the monitor's `config.py`, then restart the monitor service:
+
+```python
+hwmon_sensors = [{"chip": "dnb20_ec", "input": "fan1_input",
+                  "key": "cpu_fan_speed", "name": "CPU fan speed", "unit": "rpm"}]
+```
+
+Match the driver's `name` file and input name. Supported input names are `fanN_input`, `tempN_input` and `inN_input`. Use `scale: 0.001` for millidegree/millivolt inputs, and the appropriate `unit` and optional `device_class`. Chip matches must be unambiguous. A missing source, read error or asserted hwmon fault produces an unavailable reading. This optional collector supports the companion and direct REST modes; it does not add generic MQTT discovery. It neither loads kernel drivers nor changes cooling controls.
+
 ## Agent protocol
 
 - `GET /info`: public discovery metadata (`id`, `name`, `protocol: 1`, `paired`).
