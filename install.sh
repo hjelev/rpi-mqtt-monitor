@@ -425,14 +425,14 @@ hass_api_configuration() {
     printm "Home Assistant API Settings"
 
     ask "Home Assistant API URL (default: http://localhost:8123): "
-    read HA_URL
+    read -r HA_URL
     if [ -z "$HA_URL" ]; then HA_URL="http://localhost:8123"; fi
-    sed -i "s|your_hass_host|${HA_URL}|" src/config.py
+    sed -i "s|your_hass_host|$(sed_escape "$HA_URL")|" src/config.py
 
     ask "Home Assistant API token: "
-    read HA_TOKEN
+    read -r HA_TOKEN
     printf "\n"
-    sed -i "s|your_hass_token|${HA_TOKEN}|" src/config.py
+    sed -i "s|your_hass_token|$(sed_escape "$HA_TOKEN")|" src/config.py
     hass_api=" --hass_api"
     finish_message="Home Assistant API"
 }

@@ -256,7 +256,39 @@ The auto-created device groups all readings, controls (restart, shutdown, update
 
 ### Home Assistant API
 
-To bypass MQTT and push directly to the HA REST API, use the `--hass_api` flag and configure `hass_host` and `hass_token` in `config.py`.
+API mode publishes readings to Home Assistant over HTTP. It requires a Home Assistant URL reachable from the monitored machine and a long-lived access token.
+
+1. Open your Home Assistant user profile, find **Long-Lived Access Tokens**, and create a token for this monitor. Copy it when it is shown.
+2. Set these values in `src/config.py`:
+
+   ```python
+   hass_host = "http://homeassistant.local:8123"
+   hass_token = "YOUR_LONG_LIVED_ACCESS_TOKEN"
+   ```
+
+   Use your installation's base URL, including its port when required. The URL should open Home Assistant directly. HTTPS certificates must be trusted by the monitored machine. Keep the token private and restrict access to `config.py`.
+3. Test a single publish from the monitored machine:
+
+   ```sh
+   rpi-mqtt-monitor --hass_api
+   ```
+
+   A failed publish returns a nonzero exit status. For continuous publishing, run `rpi-mqtt-monitor --service --hass_api`; the installer configures this when you choose the Home Assistant API connection method.
+4. Find the readings under **Tools → States** (called **Developer Tools → States** on older Home Assistant versions). Entity IDs follow `sensor.<hostname>_<reading>`, for example `sensor.my_pi_cpu_load`. Existing API entity IDs are preserved.
+
+Zero and false readings are published. A missing reading is published as `unavailable` so an old measurement does not continue to look current. Each publishing cycle reuses an HTTP connection and reports failures while continuing with the remaining readings.
+
+API mode creates states through `/api/states/<entity_id>`. These states have display names, units and sensor metadata, but have no entity-registry unique ID or device-registry grouping. They disappear when Home Assistant restarts and are recreated on the next successful publish. MQTT discovery provides device grouping, registry-managed entities, availability handling and remote controls, including update and power buttons. Full registry support over HTTP would require a Home Assistant integration.
+
+Troubleshooting
+
+- **401** — create or verify the long-lived access token in `hass_token`.
+- **403** — check the token user's permissions and your reverse proxy's access rules.
+- **Redirect responses** — set `hass_host` to the final Home Assistant URL. Publishing does not follow redirects.
+- **Connection or TLS errors** — verify the hostname, port, network route and certificate trust from the monitored machine.
+- **HTTP 400** — check Home Assistant's logs and the state payload. The monitor reports HTTP errors without printing response bodies or token values.
+
+See Home Assistant's [REST API documentation](https://developers.home-assistant.io/docs/api/rest/) for endpoint and authentication details.
 
 ### Wake on LAN
 
