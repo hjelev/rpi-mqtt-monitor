@@ -44,6 +44,12 @@
         <img src="images/hass-view.png" alt="Auto-created Home Assistant device" />
       </figure>
 
+      <h2>Home Assistant companion</h2>
+      <p>The optional <a href="https://github.com/hjelev/rpi-mqtt-monitor/blob/master/docs/companion.md">companion integration</a>
+        groups API sensor entities under a device for each host. Add a host entry in Home Assistant,
+        then set its permanent ID as <code>hass_companion_id</code> in the monitor's configuration.
+        The guide covers installation, authentication, migration and offline detection.</p>
+
       <h2>Home Assistant API</h2>
       <p>API mode sends readings over HTTP to Home Assistant. Create a long-lived access token
         from your Home Assistant user profile and configure the reachable base URL and token in
@@ -62,8 +68,8 @@ hass_token = "YOUR_LONG_LIVED_ACCESS_TOKEN"</code></pre>
       <p>The REST state endpoint creates states with display names and sensor metadata. These
         states have no registry unique IDs or device grouping, disappear when HA restarts, and are
         recreated on the next successful publish. MQTT discovery provides device grouping,
-        registry-managed entities, availability and remote controls. Full registry support over HTTP
-        would require a Home Assistant integration.</p>
+        registry-managed entities, availability and remote controls. The optional companion integration provides registered sensors, stable identities,
+        device grouping and offline detection.</p>
       <p>A 401 response indicates a token problem. For 403, check user permissions and proxy access
         rules. For redirects, use the final HA URL. For connection or TLS errors, verify the host,
         port, network route and certificate trust. For other HTTP errors, inspect Home Assistant's logs.</p>

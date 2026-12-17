@@ -254,9 +254,13 @@ The auto-created device groups all readings, controls (restart, shutdown, update
   <img src="./images/hass-view.png" alt="Auto-created Home Assistant device" />
 </p>
 
+### Home Assistant companion
+
+For registered API sensor entities grouped under a device for each host, install the optional [Home Assistant companion integration](docs/companion.md). Set its permanent host ID as `hass_companion_id` in the monitor's config.
+
 ### Home Assistant API
 
-API mode publishes readings to Home Assistant over HTTP. It requires a Home Assistant URL reachable from the monitored machine and a long-lived access token.
+With `hass_companion_id` left empty, API mode publishes readings directly to Home Assistant's REST state endpoint. It requires a Home Assistant URL reachable from the monitored machine and a long-lived access token.
 
 1. Open your Home Assistant user profile, find **Long-Lived Access Tokens**, and create a token for this monitor. Copy it when it is shown.
 2. Set these values in `src/config.py`:
@@ -278,7 +282,7 @@ API mode publishes readings to Home Assistant over HTTP. It requires a Home Assi
 
 Zero and false readings are published. A missing reading is published as `unavailable` so an old measurement does not continue to look current. Each publishing cycle reuses an HTTP connection and reports failures while continuing with the remaining readings.
 
-API mode creates states through `/api/states/<entity_id>`. These states have display names, units and sensor metadata, but have no entity-registry unique ID or device-registry grouping. They disappear when Home Assistant restarts and are recreated on the next successful publish. MQTT discovery provides device grouping, registry-managed entities, availability handling and remote controls, including update and power buttons. Full registry support over HTTP would require a Home Assistant integration.
+Direct REST mode creates states through `/api/states/<entity_id>`. These states have display names, units and sensor metadata, but have no entity-registry unique ID or device-registry grouping. They disappear when Home Assistant restarts and are recreated on the next successful publish. MQTT discovery provides device grouping, registry-managed entities, availability handling and remote controls, including update and power buttons. The optional [companion integration](docs/companion.md) provides registered sensors, stable unique IDs, device grouping and offline detection over authenticated HTTP.
 
 Troubleshooting
 

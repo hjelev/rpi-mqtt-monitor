@@ -1,0 +1,17 @@
+{
+  "domain": "rpi_mqtt_monitor",
+  "name": "RPi MQTT Monitor",
+  "codeowners": [
+    "@hjelev"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http"
+  ],
+  "documentation": "https://github.com/hjelev/rpi-mqtt-monitor",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/hjelev/rpi-mqtt-monitor/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

@@ -174,6 +174,55 @@ class APIEntryPointTests(unittest.TestCase):
     def test_service_continues_after_publish_failure(self):
         self.run_once(service=True, success=False)
 
+class CompanionSenderTests(unittest.TestCase):
+    def test_single_authenticated_snapshot_uses_stable_keys(self):
+        with patch.object(config, "hass_companion_id", "stable-host"), \
+                patch.object(monitor, "hostname", "old-name"), \
+                patch.object(monitor, "_post_to_home_assistant", return_value=True) as post:
+            self.assertTrue(monitor.publish_to_hass_api({"cpu_load": 0, "user_sessions": []}))
+        path, payload, description, session = post.call_args.args
+        self.assertEqual(path, "/api/rpi_mqtt_monitor/stable-host")
+        self.assertEqual(payload["version"], 1)
+        self.assertEqual([r["key"] for r in payload["readings"]], ["cpu_load", "user_sessions"])
+        self.assertEqual([r["value"] for r in payload["readings"]], [0, 0])
+        with patch.object(config, "hass_companion_id", "stable-host"), \
+                patch.object(monitor, "hostname", "renamed-host"), \
+                patch.object(monitor, "_post_to_home_assistant", return_value=True) as renamed:
+            monitor.publish_to_hass_api({"cpu_load": 0, "user_sessions": []})
+        self.assertEqual(renamed.call_args.args[0], path)
+        self.assertEqual(renamed.call_args.args[1], payload)
+
+    def test_failed_companion_does_not_fall_back_to_unregistered_states(self):
+        with patch.object(config, "hass_companion_id", "stable-host"), \
+                patch.object(monitor, "_post_to_home_assistant", return_value=False) as post, \
+                patch.object(monitor, "send_sensor_data_to_home_assistant") as legacy:
+            self.assertFalse(monitor.publish_to_hass_api({"cpu_load": 0}))
+        post.assert_called_once()
+        legacy.assert_not_called()
+
+    def test_invalid_host_id_is_rejected_without_a_request(self):
+        with patch.object(config, "hass_companion_id", "../other-host"), \
+                patch.object(monitor, "_post_to_home_assistant") as post:
+            self.assertFalse(monitor.publish_to_hass_api({"cpu_load": 0}))
+        post.assert_not_called()
+
+    def test_external_sensor_readings_are_flattened(self):
+        values = {"ext_sensors": [
+            ("Room Temp", "ds18b20", "1", 0),
+            ("Humidity", "sht21", "2", (20, 0)),
+            ("Door Reader", "mfrc522", "3", None),
+        ]}
+        with patch.object(config, "hass_companion_id", "stable-host"), \
+                patch.object(monitor, "_post_to_home_assistant", return_value=True) as post:
+            self.assertTrue(monitor.publish_to_hass_api(values))
+        readings = post.call_args.args[1]["readings"]
+        self.assertEqual({r["key"]: r["value"] for r in readings}, {
+            "ds18b20_status_room_temp": 0,
+            "sht21_temp_status_humidity": 20,
+            "sht21_hum_status_humidity": 0,
+            "mfrc522_door_reader": None,
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

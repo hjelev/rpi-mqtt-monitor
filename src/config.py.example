@@ -32,6 +32,9 @@ qos = 0
 # Home Assistant API configuration
 hass_token = "your_hass_token"
 hass_host = "your_hass_host"
+# Set to the permanent host ID configured in the optional HA companion integration.
+# Empty keeps the original REST state publishing mode.
+hass_companion_id = ""
 
 # Messages configuration
 language = "en"
