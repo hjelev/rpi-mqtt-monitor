@@ -174,6 +174,28 @@ class APIEntryPointTests(unittest.TestCase):
     def test_service_continues_after_publish_failure(self):
         self.run_once(service=True, success=False)
 
+class VoltageSourceTests(unittest.TestCase):
+    def test_libsensors_vcore_without_sysfs_labels(self):
+        result = Mock(stdout=json.dumps({"nct6795-isa-0a20": {
+            "Adapter": "ISA adapter", "Vcore": {"in0_input": 0.928},
+            "AVCC": {"in2_input": 3.42}}}))
+        with patch.object(monitor.glob, "glob", return_value=[]), \
+                patch.object(monitor.shutil, "which", return_value="/usr/bin/sensors"), \
+                patch.object(monitor.subprocess, "run", return_value=result) as run:
+            self.assertEqual(monitor._read_cpu_voltage_hwmon(), 0.928)
+            self.assertEqual(run.call_args.args[0], ["sensors", "-j"])
+
+    def test_unlabelled_rails_and_temperature_are_not_cpu_voltage(self):
+        for features in ({"in0": {"in0_input": 1.2}},
+                         {"CPU Temperature": {"temp1_input": 40}},
+                         {"Vcore": {"in0_input": float("nan")}}):
+            with patch.object(monitor.glob, "glob", return_value=[]), \
+                    patch.object(monitor.shutil, "which", return_value="/usr/bin/sensors"), \
+                    patch.object(monitor.subprocess, "run", return_value=Mock(
+                        stdout=json.dumps({"chip": features}))):
+                self.assertIsNone(monitor._read_cpu_voltage_hwmon())
+
+
 class CompanionSenderTests(unittest.TestCase):
     def test_discovery_mode_caches_stable_reading_keys(self):
         server = Mock()

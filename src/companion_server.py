@@ -27,6 +27,7 @@ class CompanionServer:
         self.state_path = Path(state_path)
         self._lock = threading.Lock()
         self._snapshot = None
+        self._supported_keys = set()
         self._updated = None
         self._zc = None
         self._info = None
@@ -173,7 +174,18 @@ class CompanionServer:
             snapshot = json.loads(json.dumps(payload, allow_nan=False))
         except (TypeError, ValueError):
             return False
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("readings"), list):
+            return False
+        if any(not isinstance(item, dict) or not isinstance(item.get("key"), str)
+               for item in snapshot["readings"]):
+            return False
         with self._lock:
+            # Discover each metric after its first real value. Never confuse an
+            # unsupported capability with a supported sensor's transient failure.
+            self._supported_keys.update(item["key"] for item in snapshot["readings"]
+                                        if item.get("value") is not None)
+            snapshot["readings"] = [item for item in snapshot["readings"]
+                                    if item["key"] in self._supported_keys]
             self._snapshot = snapshot
             self._updated = time.monotonic()
         return True

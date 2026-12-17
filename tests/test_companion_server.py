@@ -53,6 +53,17 @@ class CompanionServerTests(unittest.TestCase):
         self.assertEqual(response.json()["device_id"], self.server.device_id)
         self.assertEqual(self.readings(secrets.token_urlsafe(32)).status_code, 401)
 
+    def test_discover_after_first_value_and_keep_later_missing_values(self):
+        self.pair()
+        def publish(values):
+            self.assertTrue(self.server.update_snapshot({"version": 1, "readings": [
+                {"key": key, "value": value} for key, value in values.items()]}))
+            return {r["key"]: r["value"] for r in self.readings().json()["readings"]}
+        self.assertEqual(publish({"voltage": None, "fan": None, "cpu_load": 0,
+                                  "sleeping": False}), {"cpu_load": 0, "sleeping": False})
+        self.assertEqual(publish({"voltage": 0.93, "fan": None}), {"voltage": 0.93})
+        self.assertEqual(publish({"voltage": None, "fan": None}), {"voltage": None})
+
     def test_pair_retries_and_a_second_owner(self):
         self.assertEqual(self.pair().status_code, 200)
         self.assertEqual(self.pair().status_code, 200)

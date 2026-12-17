@@ -2167,6 +2167,26 @@ def _read_cpu_voltage_hwmon():
                     return _read_sysfs_num(inp, 1e-3, 3)  # mV -> V
     except Exception:
         pass
+    # Some drivers expose no in*_label files. libsensors supplies the proper
+    # motherboard labels/scaling (e.g. NCT6795 in0 = Vcore); do not guess rails.
+    if shutil.which("sensors"):
+        try:
+            result = subprocess.run(["sensors", "-j"], capture_output=True,
+                                    text=True, timeout=5, check=True)
+            chips = json.loads(result.stdout)
+            for chip in chips.values():
+                if not isinstance(chip, dict):
+                    continue
+                for label, feature in chip.items():
+                    if "vcore" not in label.lower() or not isinstance(feature, dict):
+                        continue
+                    for key, raw in feature.items():
+                        if re.fullmatch(r"in[0-9]+_input", key) and not isinstance(raw, bool):
+                            value = float(raw)
+                            if math.isfinite(value):
+                                return round(value, 3)
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+            pass
     return None
 
 

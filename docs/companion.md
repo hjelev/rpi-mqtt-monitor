@@ -28,6 +28,8 @@ Home Assistant polls every 15 seconds. Collection uses the monitor's configured 
 
 Descriptions are persisted so sensors can be restored after a Home Assistant restart. Values remain unavailable until fresh data arrives. Recorder controls history retention.
 
+Each sensor is advertised after its first real reading, so configured but unsupported hardware metrics do not create permanently unavailable entities. Zero and false count as real readings. Once discovered, a sensor remains registered and becomes unavailable on a missing value or offline host. PC voltage is supported when Linux exposes an appropriate hwmon source; the motherboard may require its normal hwmon driver to be loaded.
+
 Scalar readings, disk metrics, additional disk paths, network throughput, session counts and external sensor readings are supported. These are sensor entities. MQTT continues to provide existing power/session/update controls and RFID events; this companion supplies telemetry.
 
 Removing the integration entry releases the agent's pairing and removes its descriptions and registered entities. The agent must be reachable to release the pairing. Preserve its identity file when moving or updating it. If the paired Home Assistant installation was lost, stop the monitor and clear only `key_hash` in its private pairing file to permit a new pairing; keep `id` unchanged.
