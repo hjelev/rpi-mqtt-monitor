@@ -1,0 +1,32 @@
+name: Home Assistant companion
+
+on:
+  pull_request:
+    paths:
+      - 'custom_components/**'
+      - 'src/**'
+      - 'tests/**'
+      - '.github/workflows/companion.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['2026.4.0', '2026.12.0']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test sender and companion against real Home Assistant
+        run: python3 tests/companion/run_container_tests.py --image ghcr.io/home-assistant/home-assistant:${{ matrix.version }}
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate the integration
+        run: docker run --rm -v "$PWD:/github/workspace" ghcr.io/home-assistant/hassfest:latest

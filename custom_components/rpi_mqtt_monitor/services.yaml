@@ -1,0 +1,20 @@
+control_session:
+  name: Control session
+  description: Lock or log out one session reported by a paired monitor.
+  fields:
+    entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: rpi_mqtt_monitor
+    action:
+      required: true
+      selector:
+        select:
+          options:
+            - lock_session
+            - logout_session
+    session_id:
+      required: true
+      selector:
+        text:

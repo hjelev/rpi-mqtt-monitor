@@ -1,0 +1,47 @@
+{
+  "title": "RPi MQTT Monitor",
+  "config": {
+    "step": {
+      "confirm": {
+        "title": "Add {name}",
+        "description": "Add the monitor at {host}? Home Assistant will pair with it automatically."
+      },
+      "user": {
+        "title": "Connect a remote monitor",
+        "description": "Enter the reachable host address. Pairing is automatic.",
+        "data": {
+          "host": "Host or IP address",
+          "port": "Port"
+        }
+      },
+      "reconfigure": {
+        "title": "Change monitor address",
+        "description": "Connect to the same monitor at its new address. Pairing and sensor identities are preserved.",
+        "data": {
+          "host": "Host or IP address",
+          "port": "Port"
+        }
+      }
+    },
+    "error": {
+      "already_paired": "This monitor is paired with another Home Assistant instance. Remove it from that instance first.",
+      "cannot_connect": "Could not pair with the monitor. Check that it is online and try again."
+    },
+    "abort": {
+      "already_configured": "This monitor is already configured.",
+      "unsupported_device": "This monitor uses an unsupported companion protocol.",
+      "use_discovery": "Start companion mode on the monitored machine. Add it from the discovered card in Devices & services.",
+      "reconfigure_successful": "Monitor connection updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Monitor options",
+        "data": {
+          "expire_after": "Offline timeout (seconds)"
+        }
+      }
+    }
+  }
+}

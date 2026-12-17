@@ -44,9 +44,36 @@
         <img src="images/hass-view.png" alt="Auto-created Home Assistant device" />
       </figure>
 
-      <h2>Home Assistant API</h2>
-      <p>To bypass MQTT and push directly to the HA REST API, use the <code>--hass_api</code> flag and
-        configure <code>hass_host</code> and <code>hass_token</code> in <code>config.py</code>.</p>
+      <h2>Home Assistant companion</h2>
+      <p>The optional <a href="https://github.com/hjelev/rpi-mqtt-monitor/blob/master/docs/companion.md">companion integration</a>
+        provides registered sensors and controls grouped under a device for each machine. Select companion mode in the installer
+        or run <code>--hass_companion</code>, then select Add on its discovered Home Assistant card.
+        Pairing needs no Home Assistant access token. On routed networks, add the integration using the monitor's address and port.</p>
+      <h2>Direct REST mode</h2>
+      <p>API mode sends readings over HTTP to Home Assistant. Create a long-lived access token
+        from your Home Assistant user profile and configure the reachable base URL and token in
+        <code>src/config.py</code>:</p>
+      <pre><code>hass_host = "http://homeassistant.local:8123"
+hass_token = "YOUR_LONG_LIVED_ACCESS_TOKEN"</code></pre>
+      <p>Keep the token private and restrict access to <code>config.py</code>. HTTPS certificates
+        must be trusted by the monitored machine. Use the final Home Assistant URL because API
+        publishing does not follow redirects.</p>
+      <p>Test with <code>rpi-mqtt-monitor --hass_api</code>. A failed publish returns a nonzero
+        exit status. Use <code>rpi-mqtt-monitor --service --hass_api</code> for continuous publishing;
+        the installer configures this when you choose API mode.</p>
+      <p>Readings appear under Tools → States (Developer Tools → States on older releases), using
+        entity IDs such as <code>sensor.my_pi_cpu_load</code>. Zero and false readings are published;
+        missing readings become <code>unavailable</code>. Existing API entity IDs are preserved.</p>
+      <p>The REST state endpoint creates states with display names and sensor metadata. These
+        states have no registry unique IDs or device grouping, disappear when HA restarts, and are
+        recreated on the next successful publish. MQTT discovery provides device grouping,
+        registry-managed entities, availability and remote controls. The optional companion integration provides registered sensors and controls, stable identities,
+        device grouping and offline detection.</p>
+      <p>A 401 response indicates a token problem. For 403, check user permissions and proxy access
+        rules. For redirects, use the final HA URL. For connection or TLS errors, verify the host,
+        port, network route and certificate trust. For other HTTP errors, inspect Home Assistant's logs.</p>
+      <p>See the <a href="https://developers.home-assistant.io/docs/api/rest/">Home Assistant REST API
+        documentation</a> for authentication and endpoint details.</p>
 
       <h2>Suspend and hibernate</h2>
       <p>Set <code>suspend_button = True</code> and/or <code>hibernate_button = True</code> to add
