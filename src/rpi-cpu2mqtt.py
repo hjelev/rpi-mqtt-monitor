@@ -32,6 +32,7 @@ if config.ext_sensors:
     import ds18b20
     from sht21 import SHT21
     import ina219
+    # mfrc522 (RFID) is imported on demand: it needs spidev, which DS18B20/SHT21 users may not have
 
 
 configlanguage = configparser.ConfigParser()
@@ -382,6 +383,11 @@ def read_ext_sensors():
                 print ("Error while reading sensor %s" % item[1])
                 if config.use_availability:
                     item[3] = [None, None]
+        if item[1] == "mfrc522":
+            # In service mode a background thread owns the reader and keeps
+            # item[3] (last scanned tag) up to date. Otherwise take one reading.
+            if not rfid_scanners_started:
+                item[3] = read_rfid_once(item)
         if item[1] == "ina219":
             options = _ina219_options(item)
             try:
@@ -391,6 +397,120 @@ def read_ext_sensors():
                 item[3] = None
     #print (ext_sensors)
     return ext_sensors
+
+
+# --- MFRC522 RFID reader --------------------------------------------------
+# name slug -> True when the reader answered on SPI, False when it did not
+rfid_reader_ok = {}
+rfid_scanners_started = False
+
+
+def _rfid_reader(item):
+    """Open and initialise the reader of an ext_sensors mfrc522 entry."""
+    import mfrc522
+    bus, device = mfrc522.parse_spi_address(item[2])
+    reader = mfrc522.MFRC522(bus, device)
+    try:
+        reader.init()
+    except Exception:
+        reader.close()
+        raise
+    return reader
+
+
+def read_rfid_once(item):
+    """One-shot read (non-service runs): the UID of the tag on the reader, or None."""
+    slug = _slugify(item[0])
+    try:
+        reader = _rfid_reader(item)
+    except Exception as e:
+        print(f"Error: RFID reader {item[0]}: {e}")
+        rfid_reader_ok[slug] = False
+        return None
+    try:
+        import mfrc522
+        rfid_reader_ok[slug] = True
+        uid = reader.read_uid()
+        return mfrc522.format_uid(uid) if uid else None
+    finally:
+        reader.close()
+
+
+def rfid_topic(item, suffix=""):
+    return f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/mfrc522_{_slugify(item[0])}{suffix}"
+
+
+def publish_rfid_scan(mqtt_client, item, uid):
+    """Publish one tag scan: the tag-scanner event (never retained, or Home
+    Assistant would re-fire it on every restart) and the last-tag sensor."""
+    mqtt_client.publish(rfid_topic(item, "/tag"), uid, qos=config.qos, retain=False)
+    mqtt_client.publish(rfid_topic(item, "_attributes"),
+                        json.dumps({"scanned_at": datetime.now().astimezone().isoformat(timespec="seconds")}),
+                        qos=config.qos, retain=config.retain)
+    mqtt_client.publish(rfid_topic(item), uid, qos=config.qos, retain=config.retain)
+
+
+def publish_rfid_reader(mqtt_client, item):
+    """Discovery, availability and last tag of one reader (every publish cycle)."""
+    slug = _slugify(item[0])
+    if config.discovery_messages:
+        mqtt_client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_mfrc522_{slug}/config",
+                            config_json('mfrc522', device=item[0]), qos=config.qos)
+        mqtt_client.publish(f"{config.mqtt_discovery_prefix}/tag/{config.mqtt_topic_prefix}/{hostname}_mfrc522_{slug}/config",
+                            json.dumps({"topic": rfid_topic(item, "/tag"), "value_template": "{{ value }}",
+                                        "device": build_device_info()}),
+                            qos=config.qos)
+    if config.use_availability:
+        mqtt_client.publish(rfid_topic(item, "_availability"),
+                            'online' if rfid_reader_ok.get(slug) else 'offline', qos=config.qos)
+    if item[3] is not None:
+        mqtt_client.publish(rfid_topic(item), item[3], qos=config.qos, retain=config.retain)
+
+
+def rfid_scan_loop(item):
+    """Service mode: poll one reader and publish every tag presented to it.
+    Re-opens the reader after errors (e.g. loose wiring)."""
+    import mfrc522
+    slug = _slugify(item[0])
+
+    def on_scan(uid):
+        item[3] = uid
+        print(f"RFID {item[0]}: tag {uid}")
+        if system_sleeping.is_set() or client is None:
+            return
+        publish_rfid_scan(client, item, uid)
+
+    reported = False
+    while not stop_event.is_set():
+        try:
+            reader = _rfid_reader(item)
+        except Exception as e:
+            rfid_reader_ok[slug] = False
+            if not reported:
+                print(f"Error: RFID reader {item[0]}: {e} (retrying)")
+                reported = True
+            stop_event.wait(10)
+            continue
+        rfid_reader_ok[slug] = True
+        reported = False
+        print(f"RFID reader {item[0]} ready (MFRC522 version 0x{reader.version:02X})")
+        try:
+            mfrc522.RfidScanner(reader, on_scan).run(stop_event)
+        except Exception as e:
+            rfid_reader_ok[slug] = False
+            print(f"Error: RFID reader {item[0]}: {e} (reconnecting)")
+            stop_event.wait(5)
+        finally:
+            reader.close()
+
+
+def start_rfid_scanners():
+    """Start one scan thread per mfrc522 entry in ext_sensors."""
+    global rfid_scanners_started
+    readers = [item for item in (config.ext_sensors or []) if item[1] == "mfrc522"]
+    for item in readers:
+        threading.Thread(target=rfid_scan_loop, args=(item,), daemon=True).start()
+    rfid_scanners_started = bool(readers)
 
 
 # INA219 readings published per sensor: (field, icon, translation key, unit, device_class).
@@ -1066,9 +1186,14 @@ def print_measured_values(monitored_values):
 
     if "ext_sensors" in monitored_values:
         for item in (monitored_values["ext_sensors"] or []):
-            if item[3] is None:
+            if item[1] == "mfrc522":
+                ok = rfid_reader_ok.get(_slugify(item[0]))
+                value = (f"{YELLOW}not detected{R}" if not ok else
+                         f"{WHITE}{item[3]}{R}" if item[3] else f"{WHITE}no tag{R}")
+                lines.append(_row(f"RFID {item[0]}", value))
+            elif item[3] is None:
                 continue
-            if item[1] == "ina219":
+            elif item[1] == "ina219":
                 values = dict(_ina219_values(item))
                 if values.get("voltage") is None:
                     continue
@@ -1330,6 +1455,13 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:water-percent", device + " " + get_translation("humidity"), "%", "humidity", "measurement")
         data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + device
         data["unique_id"] = hostname + "_" + what_config + "_" + device
+    elif what_config == "mfrc522":
+        add_common_attributes(data, "mdi:nfc-variant", device + " " + get_translation("last_rfid_tag"))
+        data["state_topic"] = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/mfrc522_{_slugify(device)}"
+        data["json_attributes_topic"] = data["state_topic"] + "_attributes"
+        data["unique_id"] = f"{hostname}_mfrc522_{_slugify(device)}"
+        if config.use_availability:
+            data["availability_topic"] = data["state_topic"] + "_availability"
     elif what_config.startswith("ina219_") and what_config.endswith("_status"):
         field = what_config[len("ina219_"):-len("_status")]
         if field == "charging":
@@ -1342,6 +1474,8 @@ def handle_specific_configurations(data, what_config, device):
             add_common_attributes(data, icon, device + " " + get_translation(key), unit, device_class, "measurement")
         data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + device
         data["unique_id"] = hostname + "_" + what_config + "_" + device
+        if config.use_availability:
+            data["availability_topic"] = data["state_topic"] + "_availability"
     elif what_config == "data_sent":
         add_common_attributes(data, "mdi:upload", get_translation("data_sent"), "MB", None, "measurement")
     elif what_config == "data_received":
@@ -1386,7 +1520,9 @@ def config_json(what_config, device="0", hass_api=False):
             data["availability_topic"] = f"{data['state_topic']}_availability"
 
     if hass_api:
-        result = {key: data[key] for key in ["name", "icon", "state_class", "unit_of_measurement", "device_class", "unique_id", "value_template"] if key in data}
+        result = {key: data[key] for key in ["icon", "state_class", "unit_of_measurement", "device_class"] if key in data}
+        if "name" in data:
+            result["friendly_name"] = data["name"]
         return result
 
     return json.dumps(data)
@@ -1526,74 +1662,80 @@ def _disk_detail_name(key):
 
 
 def publish_to_hass_api(monitored_values):
-    for param, value in monitored_values.items():
-        if param == 'user_sessions':
-            if value is not None:
+    results = []
+    with requests.Session() as session:
+        for param, value in monitored_values.items():
+            if param == 'user_sessions':
                 attributes = config_json("user_sessions", "0", True)
-                attributes.update(user_sessions_attributes(value))
-                send_sensor_data_to_home_assistant(f"sensor.{hostname.replace('-','_')}_user_sessions",
-                                                   len(value), attributes)
-        elif value:
+                if value is not None:
+                    attributes.update(user_sessions_attributes(value))
+                results.append(send_sensor_data_to_home_assistant(
+                    f"sensor.{hostname.replace('-','_')}_user_sessions",
+                    len(value) if value is not None else None, attributes, session=session))
+                continue
             if param == 'drive_temps' and isinstance(value, dict):
                 for device, temp in value.items():
                     entity_id = f"sensor.{hostname.replace('-','_')}_{device}_temp"
                     state = temp
                     attributes = config_json(device + "_temp", device, True)
-                    send_sensor_data_to_home_assistant(entity_id, state, attributes)
+                    results.append(send_sensor_data_to_home_assistant(entity_id, state, attributes, session=session))
             elif param == 'ssd_health' and isinstance(value, dict):
                 for device, metrics in value.items():
                     for metric, mval in metrics.items():
                         key = device + "_ssd_" + metric
                         entity_id = f"sensor.{hostname.replace('-','_')}_{key}"
                         attributes = config_json(key, device, True)
-                        send_sensor_data_to_home_assistant(entity_id, mval, attributes)
+                        results.append(send_sensor_data_to_home_assistant(entity_id, mval, attributes, session=session))
             elif param == 'used_space_paths' and isinstance(value, dict):
                 for name, used in value.items():
                     entity_id = f"sensor.{hostname.replace('-','_')}_used_space_{name}"
                     attributes = config_json("used_space_" + name, name, True)
-                    send_sensor_data_to_home_assistant(entity_id, used, attributes)
+                    results.append(send_sensor_data_to_home_assistant(entity_id, used, attributes, session=session))
             elif param == 'disk_details' and isinstance(value, dict):
                 for key, size in value.items():
-                    if size is None:
-                        continue
                     entity_id = f"sensor.{hostname.replace('-','_')}_{key}"
                     attributes = config_json(key, _disk_detail_name(key), True)
-                    send_sensor_data_to_home_assistant(entity_id, size, attributes)
+                    results.append(send_sensor_data_to_home_assistant(entity_id, size, attributes, session=session))
             elif param == 'iperf3' and isinstance(value, dict):
                 for name, mbps in value.items():
-                    if mbps is None:
-                        continue
                     entity_id = f"sensor.{hostname.replace('-','_')}_iperf3_{name}"
                     attributes = config_json("iperf3_" + name, name, True)
-                    send_sensor_data_to_home_assistant(entity_id, mbps, attributes)
+                    results.append(send_sensor_data_to_home_assistant(entity_id, mbps, attributes, session=session))
             else:
                 entity_id = f"sensor.{hostname.replace('-','_')}_{param}"
                 state = value
                 attributes = config_json(param, "0", True)
-                send_sensor_data_to_home_assistant(entity_id, state, attributes)
+                results.append(send_sensor_data_to_home_assistant(entity_id, state, attributes, session=session))
+    return all(results)
 
 
-def send_sensor_data_to_home_assistant(entity_id, state, attributes):
-    home_assistant_url = config.hass_host
-    api_token = config.hass_token
-    url = f"{home_assistant_url}/api/states/{entity_id}"
+def send_sensor_data_to_home_assistant(entity_id, state, attributes, session=None):
+    url = f"{config.hass_host.strip().rstrip('/')}/api/states/{entity_id}"
     headers = {
-        "Authorization": f"Bearer {api_token}",
+        "Authorization": f"Bearer {config.hass_token}",
         "Content-Type": "application/json"
     }
     data = {
-        "state": state,
+        "state": "unavailable" if state is None else state,
         "attributes": attributes
     }
+    client = session if session is not None else requests
     try:
-        response = requests.post(url, headers=headers, json=data, timeout=10)
+        response = client.post(url, headers=headers, json=data, timeout=10,
+                               allow_redirects=False)
     except requests.RequestException as e:
-        print(f"Failed to update {entity_id}: {e}")
-        return
-    if response.status_code in [200, 201]:
-        pass
+        # Exception text and response bodies can contain credentials or proxy details.
+        print(f"Failed to update {entity_id}: {type(e).__name__}. Check the HA URL and network connection.")
+        return False
+    if response.status_code in (200, 201):
+        return True
+    if response.status_code == 401:
+        print(f"Failed to update {entity_id}: unauthorized. Check hass_token and create a new long-lived access token if needed.")
+    elif response.status_code == 403:
+        print(f"Failed to update {entity_id}: forbidden. Check the token user's permissions and reverse proxy access rules.")
     else:
-        print(f"Failed to update {entity_id}: {response.status_code} - {response.text}")
+        print(f"Failed to update {entity_id}: HTTP {response.status_code}. Check hass_host and Home Assistant's logs.")
+    return False
 
 
 def publish_to_mqtt(monitored_values):
@@ -1757,6 +1899,8 @@ def _publish_to_mqtt(client, monitored_values):
                 client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_temp_status_" + item[0], item[3][0], qos=config.qos, retain=config.retain)
                 # humidity
                 client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_hum_status_" + item[0], item[3][1], qos=config.qos, retain=config.retain)
+            if item[1] == "mfrc522":
+                publish_rfid_reader(client, item)
             if item[1] == "ina219":
                 for field, value in _ina219_values(item):
                     key = f"ina219_{field}_status"
@@ -1884,9 +2028,11 @@ def parse_arguments():
 
     if args.update:
         version = update.check_git_version_remote(script_dir).strip()
-        update.do_update(script_dir, version, True)
+        if not update.do_update(script_dir, version, True):
+            print("Update failed.")
+            sys.exit(1)
 
-        exit()
+        sys.exit(0)
 
     if args.version:
         installed_version = config.version
@@ -2281,7 +2427,8 @@ def gather_and_send_info():
 
         if args.hass_api:
             if config.hass_host != "your_hass_host" and config.hass_token != "your_hass_token":
-                publish_to_hass_api(monitored_values)
+                if not publish_to_hass_api(monitored_values) and not args.service:
+                    sys.exit(1)
             else:
                 print("Error: Home Assistant API host or token not configured.")
                 sys.exit(1) 
@@ -2761,6 +2908,9 @@ if __name__ == '__main__':
                 thread3.start()
         elif getattr(config, 'sleep_state', False):
             print("Sleep state: only supported with MQTT, not the Home Assistant API; ignoring.")
+
+        if not args.hass_api:
+            start_rfid_scanners()
 
         thread1 = threading.Thread(target=gather_and_send_info)
         thread1.daemon = True  # Set thread1 as a daemon thread

@@ -69,16 +69,38 @@ def ensure_git_safe_directory(script_dir):
     this, modern git refuses describe/ls-remote/pull with a 'dubious ownership'
     error, which silently breaks the version check and the update button.
     """
+    # git only honours the top level of the repo, not a subdirectory such as src/
+    repo_dir = os.path.abspath(script_dir)
+    while not os.path.exists(os.path.join(repo_dir, '.git')):
+        parent = os.path.dirname(repo_dir)
+        if parent == repo_dir:
+            return
+        repo_dir = parent
+
     try:
-        subprocess.run(['/usr/bin/git', 'config', '--global', '--add', 'safe.directory', script_dir],
+        current = subprocess.run(['/usr/bin/git', 'config', '--global', '--get-all', 'safe.directory'],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        entries = current.stdout.splitlines()
+        if repo_dir in entries or '*' in entries:
+            return
+
+        # git replaces the file on write, so as root it would take ownership of the
+        # user's ~/.gitconfig (the service sets HOME to the user's home): restore it.
+        gitconfig = os.path.expanduser('~/.gitconfig')
+        owner = os.stat(gitconfig if os.path.exists(gitconfig) else os.path.dirname(gitconfig))
+        subprocess.run(['/usr/bin/git', 'config', '--global', '--add', 'safe.directory', repo_dir],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if os.geteuid() == 0 and os.path.exists(gitconfig):
+            os.chown(gitconfig, owner.st_uid, owner.st_gid)
     except Exception as e:
         print("Warning: could not set git safe.directory: {}".format(e))
 
 
 def check_git_version_remote(script_dir):
+    # --refs drops the peeled "^{}" entries git lists for annotated tags, which would
+    # otherwise sort last and be taken as the latest version (e.g. "1.5.0^{}").
     ensure_git_safe_directory(script_dir)
-    full_cmd = "/usr/bin/git -C {} ls-remote --tags origin | awk -F'/' '{{print $3}}' | sort -V | tail -n 1".format(script_dir)
+    full_cmd = "/usr/bin/git -C {} ls-remote --tags --refs origin | awk -F'/' '{{print $3}}' | sort -V | tail -n 1".format(script_dir)
     try:
         proc = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         out, err = proc.communicate()
@@ -117,15 +139,16 @@ def update_config_version(version, script_dir):
 def install_requirements(script_dir):
     main_dir_path = os.path.dirname(script_dir)
     requirements_path = os.path.join(main_dir_path, 'requirements.txt')
-    activate_script = os.path.join(main_dir_path, 'rpi_mon_env' ,'bin', 'activate')
-    command = f"source {activate_script} && pip install -q -r {requirements_path}"
-
     try:
-        subprocess.run(command, shell=True, check=True, executable='/bin/bash')
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", "-r", requirements_path],
+            check=True, timeout=600,
+        )
         print("Requirements installed successfully.")
-    except subprocess.CalledProcessError as e:
+        return True
+    except (subprocess.SubprocessError, OSError) as e:
         print(f"An error occurred while installing requirements: {e}")
-        sys.exit(1)
+        return False
 
 
 def do_update(script_dir, version=config.version, git_update=True, config_update=True,
@@ -143,17 +166,28 @@ def do_update(script_dir, version=config.version, git_update=True, config_update
         print(":: Updating git repository", script_dir)
         ensure_git_safe_directory(script_dir)
         try:
-            result = subprocess.run(['/usr/bin/git', '-C', script_dir, 'pull'],
+            result = subprocess.run(['/usr/bin/git', '-C', script_dir, 'pull', '--ff-only', '--autostash'],
                                     check=True, universal_newlines=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             print(result.stdout)
+            # Autostash can leave conflicts while git pull itself returns success.
+            conflicts = subprocess.run(
+                ['/usr/bin/git', '-C', script_dir, 'diff', '--name-only', '--diff-filter=U'],
+                check=True, universal_newlines=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            if conflicts.stdout.strip():
+                print(":: Local configuration conflicts need resolving before updating: "
+                      + conflicts.stdout.strip())
+                return False
         except subprocess.CalledProcessError as e:
             # Surface the failure (visible in journalctl) instead of letting the
             # exception kill the caller thread silently, and abort the update.
             print(":: git pull failed: {}".format((e.stderr or e.stdout or str(e)).strip()))
             return False
         report(30)
-        install_requirements(script_dir)
+        if not install_requirements(script_dir):
+            return False
         report(70)
 
     if display_config_differences(script_dir + '/config.py', script_dir + '/config.py.example') and config_update:
@@ -169,5 +203,5 @@ def do_update(script_dir, version=config.version, git_update=True, config_update
 
 if __name__ == '__main__':
     script_dir = os.path.dirname(os.path.realpath(__file__))
-    do_update(script_dir,check_git_version_remote(script_dir))
+    sys.exit(0 if do_update(script_dir, check_git_version_remote(script_dir)) else 1)
     

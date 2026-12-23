@@ -36,75 +36,47 @@
     <main class="content">
       <h1>Changelog</h1>
 
-      <h2>v1.4.0</h2>
+      <h2>Unreleased</h2>
 
       <h3>✨ New Features</h3>
-
-      <h4>Status is now a binary_sensor</h4>
+      <h4>INA219 current / voltage sensor (UPS)</h4>
       <ul>
-        <li>The device <strong>status</strong> entity is now published as a Home Assistant
-          <code>binary_sensor</code> with <code>device_class: connectivity</code>
-          (Connected / Disconnected), instead of a plain text sensor reporting
-          <code>online</code> / <code>offline</code>. This makes it usable in HA groups and
-          group-state alerts without extra templating.</li>
-        <li><strong>Migration note:</strong> because the entity's domain changes from
-          <code>sensor</code> to <code>binary_sensor</code>, existing installs will see the old
-          <code>sensor.&lt;host&gt;_status</code> go unavailable. The new
-          <code>binary_sensor.&lt;host&gt;_status</code> is created automatically via MQTT
-          discovery; the orphaned sensor can be deleted once in HA.</li>
+        <li>New <code>ina219</code> type for <code>ext_sensors</code> reads an INA219 over I²C,
+          as found on UPS boards such as the Waveshare UPS Module 3S and UPS HAT (B)/(C).</li>
+        <li>Publishes <strong>Voltage</strong>, <strong>Current</strong> and <strong>Power</strong>.
+          With <code>battery_cells</code> set it also publishes <strong>Battery</strong> (%) and a
+          <strong>Charging</strong> binary sensor.</li>
+        <li>Read-only and dependency-free: it does not reconfigure the chip, so a vendor UPS
+          script can keep running alongside it.</li>
       </ul>
 
-      <h4>CPU voltage on non-Pi hosts</h4>
+      <h2>v1.5.1 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-23)</span></h2>
+
+      <h3>🐛 Bug Fixes</h3>
       <ul>
-        <li><code>voltage</code> now reads CPU core voltage from <strong>hwmon (lm-sensors)</strong> when
-          <code>vcgencmd</code> is not available, so the sensor works on x86 / Ubuntu hosts with a
-          supported Super-I/O driver exposing a <code>Vcore</code> rail (e.g. via
-          <code>sensors-detect</code>).</li>
-        <li>When neither <code>vcgencmd</code> nor an hwmon Vcore sensor is present (typical on x86
-          mini-PCs with no Super-I/O voltage chip), the sensor no longer reports a misleading
-          <code>0 V</code> — it reports no value (shown as <strong>unavailable</strong> in Home
-          Assistant when <code>use_availability</code> is enabled).</li>
+        <li><strong>Update check reported <code>1.5.0^{}</code></strong>: git lists an extra
+          <code>^{}</code> entry for annotated tags, which was picked up as the latest version.
+          Home Assistant showed a wrong version and a broken release link. Updating to 1.5.1 also
+          corrects the version stored in <code>config.py</code>.</li>
+        <li><strong><code>~/.gitconfig</code> kept growing</strong>: every update check added
+          another <code>safe.directory</code> entry. It is now added only once, and the file stays
+          owned by your user when the service runs as root. Duplicates left by earlier versions
+          are harmless and are not removed automatically.</li>
+        <li><strong><code>safe.directory</code> pointed at <code>src/</code></strong>, which git
+          ignores. It now points at the repository root, so version checks and updates work when
+          the service user does not own the files.</li>
       </ul>
 
-      <h4>Interactive configurator</h4>
-      <ul>
-        <li>New <code>rpi-mqtt-monitor --config</code> (<code>-c</code>) launches a
-          <strong>terminal UI for editing <code>config.py</code></strong>.</li>
-        <li>Navigate settings with the <strong>↑/↓</strong> arrows; each setting shows its description
-          and default value.</li>
-        <li>Press <strong>Enter</strong> to edit — booleans toggle; numbers and strings open an inline
-          editor pre-filled with the current value (<strong>Esc</strong> cancels). Press
-          <strong>s</strong> to save, <strong>q</strong> to quit.</li>
-        <li>Edits are written back <strong>preserving comments, ordering, formatting, inline comments
-          and the existing quote style</strong>; complex settings (lists, the output function) are
-          shown read-only with a note to edit them in the file.</li>
-      </ul>
+      <h2>v1.5.0 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-16)</span></h2>
 
-      <h4>IP address sensors</h4>
-      <ul>
-        <li>New opt-in sensors expose the device's network addresses: <strong>Local IPv4</strong>,
-          <strong>Local IPv6</strong>, <strong>External IPv4</strong>, and <strong>External IPv6</strong>.</li>
-        <li>Local addresses are detected via a UDP socket (no traffic sent); external addresses are
-          resolved through an outbound HTTPS call to <code>api.ipify.org</code> / <code>api6.ipify.org</code>.</li>
-        <li>All four are <strong>disabled by default</strong>; the installer now prompts to enable the
-          local and/or external IP sensors.</li>
-      </ul>
+      <p>A big feature release for desktops, home labs and tinkerers: <strong>sleep/wake
+        awareness</strong>, <strong>suspend &amp; hibernate</strong>, <strong>APC UPS
+        monitoring</strong>, <strong>LAN throughput tests</strong>, <strong>logged-in user
+        sessions</strong>, richer <strong>disk space</strong> sensors and an <strong>RFID
+        reader</strong> for Home Assistant tags. Every new feature is opt-in, so existing installs
+        keep working unchanged.</p>
 
-      <h4>SSD health monitoring</h4>
-      <ul>
-        <li>New per-drive <strong>SSD health</strong> sensors gathered from <code>smartctl</code>
-          (<code>smartmontools</code>): <strong>SMART overall status</strong>,
-          <strong>wear / life used (%)</strong>, <strong>power-on hours</strong>, and
-          <strong>data written (TB)</strong>.</li>
-        <li>Works with both <strong>NVMe</strong> and <strong>SATA SSDs</strong> — NVMe values come from
-          the uniform SMART health log; SATA wear and data-written are best-effort from the vendor
-          attribute table.</li>
-        <li>Installer <strong>autodetects non-rotating drives</strong> and prompts to install
-          <code>smartmontools</code> and enable the sensors.</li>
-        <li><code>smartctl</code> needs root: the installer also adds a passwordless
-          <code>sudoers</code> drop-in so the sensors populate under <strong>cron</strong> as well as
-          the systemd service.</li>
-      </ul>
+      <h3>✨ New Features</h3>
 
       <h4>Sleep / wake state sensor</h4>
       <ul>
@@ -177,24 +149,148 @@
         <li>Both are off by default.</li>
       </ul>
 
-      <h4>INA219 current / voltage sensor (UPS)</h4>
+      <h4>RFID reader (MFRC522 / RC522)</h4>
       <ul>
-        <li>New <code>ina219</code> type for <code>ext_sensors</code> reads an INA219 over I²C,
-          as found on UPS boards such as the Waveshare UPS Module 3S and UPS HAT (B)/(C).</li>
-        <li>Publishes <strong>Voltage</strong>, <strong>Current</strong> and <strong>Power</strong>.
-          With <code>battery_cells</code> set it also publishes <strong>Battery</strong> (%) and a
-          <strong>Charging</strong> binary sensor.</li>
-        <li>Read-only and dependency-free: it does not reconfigure the chip, so a vendor UPS
-          script can keep running alongside it.</li>
+        <li>New <code>mfrc522</code> type for <code>ext_sensors</code> forwards RFID tags scanned on
+          an attached RC522 module to Home Assistant. Each scan is published as an MQTT
+          <strong>tag scanner</strong>, so it shows up under <em>Settings → Tags</em> and triggers
+          <em>Tag scanned</em> automations, plus a <strong>Last RFID Tag</strong> sensor (with a
+          <code>scanned_at</code> attribute).</li>
+        <li>Talks to the reader over SPI with <code>spidev</code> only (no RPi.GPIO, works on the
+          Pi 5). Reads 4, 7 and 10 byte UIDs (MIFARE Classic, Ultralight, NTAG). A tag left on the
+          reader counts as one scan.</li>
+        <li>Live scans need the systemd service and MQTT.</li>
+      </ul>
+
+      <h4>APC UPS monitoring</h4>
+      <ul>
+        <li>New <code>ups_status</code>, <code>ups_bcharge</code> and <code>ups_timeleft</code>
+          options read your UPS through <strong>apcupsd</strong> (<code>apcaccess status</code>)
+          and publish <strong>UPS Status</strong> (e.g. <code>ONLINE</code>, <code>ONBATT</code>),
+          <strong>UPS Battery Charge</strong> (%) and <strong>UPS Runtime Remaining</strong>
+          (min).</li>
+        <li>When apcupsd can't be reached, or reports <code>COMMLOST</code>, charge and runtime
+          are published as unavailable instead of <code>0</code>, so low-battery automations
+          don't fire on stale data.</li>
+        <li>Requires <code>apcupsd</code> to be installed and talking to the UPS. All three are
+          off by default.</li>
+      </ul>
+
+      <h3>🐛 Bug Fixes</h3>
+      <ul>
+        <li><strong>Swap sensor</strong> no longer crashes or prints shell errors when the
+          <code>swap</code> output is empty or the command fails; it now reports no value /
+          <code>0</code> like the other sensors.</li>
+      </ul>
+
+      <h3>⚙️ New config keys</h3>
+      <p><code>sleep_state</code>, <code>display_state_command</code>,
+        <code>iperf3_targets</code>, <code>iperf3_interval</code>, <code>iperf3_duration</code>,
+        <code>suspend_button</code>, <code>hibernate_button</code>,
+        <code>used_space_details</code>, <code>user_sessions</code>,
+        <code>session_control</code>, <code>ups_status</code>, <code>ups_bcharge</code>,
+        <code>ups_timeleft</code></p>
+
+      <h2>v1.4.0 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-14)</span></h2>
+
+      <h3>✨ New Features</h3>
+
+      <h4>Status is now a binary_sensor</h4>
+      <ul>
+        <li>The device <strong>status</strong> entity is now published as a Home Assistant
+          <code>binary_sensor</code> with <code>device_class: connectivity</code>
+          (Connected / Disconnected), instead of a plain text sensor reporting
+          <code>online</code> / <code>offline</code>. This makes it usable in HA groups and
+          group-state alerts without extra templating.</li>
+        <li><strong>Migration note:</strong> because the entity's domain changes from
+          <code>sensor</code> to <code>binary_sensor</code>, existing installs will see the old
+          <code>sensor.&lt;host&gt;_status</code> go unavailable. The new
+          <code>binary_sensor.&lt;host&gt;_status</code> is created automatically via MQTT
+          discovery; the orphaned sensor can be deleted once in HA.</li>
+      </ul>
+
+      <h4>Configurable CPU temperature sensor</h4>
+      <ul>
+        <li>The CPU temperature source (<code>cpu_thermal_zone</code>) can now be picked from the
+          sensors <strong>detected live on your machine</strong>: in
+          <code>rpi-mqtt-monitor --config</code>, select <code>cpu_thermal_zone</code> to choose from
+          the <code>psutil</code> keys with their current readings (e.g. <code>soc_thermal</code> on a
+          Rock64), or enter a custom value.</li>
+        <li>When the configured key is unknown, the sensor now <strong>falls back to the first
+          available sensor</strong> instead of failing, so unusual SoCs report a temperature
+          out-of-the-box.</li>
+      </ul>
+
+      <h4>CPU voltage on non-Pi hosts</h4>
+      <ul>
+        <li><code>voltage</code> now reads CPU core voltage from <strong>hwmon (lm-sensors)</strong> when
+          <code>vcgencmd</code> is not available, so the sensor works on x86 / Ubuntu hosts with a
+          supported Super-I/O driver exposing a <code>Vcore</code> rail (e.g. via
+          <code>sensors-detect</code>).</li>
+        <li>When neither <code>vcgencmd</code> nor an hwmon Vcore sensor is present (typical on x86
+          mini-PCs with no Super-I/O voltage chip), the sensor no longer reports a misleading
+          <code>0 V</code> — it reports no value (shown as <strong>unavailable</strong> in Home
+          Assistant when <code>use_availability</code> is enabled).</li>
+      </ul>
+
+      <h4>Interactive configurator</h4>
+      <ul>
+        <li>New <code>rpi-mqtt-monitor --config</code> (<code>-c</code>) launches a
+          <strong>terminal UI for editing <code>config.py</code></strong>.</li>
+        <li>Navigate settings with the <strong>↑/↓</strong> arrows; each setting shows its description
+          and default value.</li>
+        <li>Press <strong>Enter</strong> to edit — booleans toggle; numbers and strings open an inline
+          editor pre-filled with the current value (<strong>Esc</strong> cancels). Press
+          <strong>s</strong> to save, <strong>q</strong> to quit.</li>
+        <li>Edits are written back <strong>preserving comments, ordering, formatting, inline comments
+          and the existing quote style</strong>; complex settings (lists, the output function) are
+          shown read-only with a note to edit them in the file.</li>
+      </ul>
+
+      <h4>IP address sensors</h4>
+      <ul>
+        <li>New opt-in sensors expose the device's network addresses: <strong>Local IPv4</strong>,
+          <strong>Local IPv6</strong>, <strong>External IPv4</strong>, and <strong>External IPv6</strong>.</li>
+        <li>Local addresses are detected via a UDP socket (no traffic sent); external addresses are
+          resolved through an outbound HTTPS call to <code>api.ipify.org</code> / <code>api6.ipify.org</code>.</li>
+        <li>All four are <strong>disabled by default</strong>; the installer now prompts to enable the
+          local and/or external IP sensors.</li>
+      </ul>
+
+      <h4>SSD health monitoring</h4>
+      <ul>
+        <li>New per-drive <strong>SSD health</strong> sensors gathered from <code>smartctl</code>
+          (<code>smartmontools</code>): <strong>SMART overall status</strong>,
+          <strong>wear / life used (%)</strong>, <strong>power-on hours</strong>, and
+          <strong>data written (TB)</strong>.</li>
+        <li>Works with both <strong>NVMe</strong> and <strong>SATA SSDs</strong> — NVMe values come from
+          the uniform SMART health log; SATA wear and data-written are best-effort from the vendor
+          attribute table.</li>
+        <li>Installer <strong>autodetects non-rotating drives</strong> and prompts to install
+          <code>smartmontools</code> and enable the sensors.</li>
+        <li><code>smartctl</code> needs root: the installer also adds a passwordless
+          <code>sudoers</code> drop-in so the sensors populate under <strong>cron</strong> as well as
+          the systemd service.</li>
+      </ul>
+
+      <h4>Custom scripts via MQTT</h4>
+      <ul>
+        <li>New <code>custom_scripts</code> config lets you run your own scripts/programs on the
+          host from Home Assistant. Each entry
+          <code>["/path/to/script", "mdi:icon", "payload"]</code> creates a <strong>button</strong>
+          in HA; pressing it triggers the script.</li>
+        <li>Scripts run in a background thread (so they never block monitoring), are executed
+          <strong>directly without a shell</strong>, and are bounded by
+          <code>custom_script_timeout</code> (default 300s). Only payloads listed in
+          <code>custom_scripts</code> are accepted, so stray or retained MQTT messages can't
+          trigger anything.</li>
+        <li>Requires the service to be running (<code>--service</code>).</li>
       </ul>
 
       <h3>⚙️ New config keys</h3>
       <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
-        <code>external_ipv6</code>, <code>ssd_health</code>, <code>sleep_state</code>,
-        <code>display_state_command</code>, <code>iperf3_targets</code>,
-        <code>iperf3_interval</code>, <code>iperf3_duration</code>, <code>suspend_button</code>,
-        <code>hibernate_button</code>, <code>used_space_details</code>,
-        <code>user_sessions</code>, <code>session_control</code></p>
+        <code>external_ipv6</code>, <code>ssd_health</code>, <code>custom_scripts</code>,
+        <code>custom_script_timeout</code></p>
 
       <h2>v1.3.3 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-13)</span></h2>
 
