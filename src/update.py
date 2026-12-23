@@ -203,5 +203,5 @@ def do_update(script_dir, version=config.version, git_update=True, config_update
 
 if __name__ == '__main__':
     script_dir = os.path.dirname(os.path.realpath(__file__))
-    do_update(script_dir,check_git_version_remote(script_dir))
+    sys.exit(0 if do_update(script_dir, check_git_version_remote(script_dir)) else 1)
     

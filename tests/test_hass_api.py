@@ -175,5 +175,21 @@ class APIEntryPointTests(unittest.TestCase):
         self.run_once(service=True, success=False)
 
 
+class UpdateCommandTests(unittest.TestCase):
+    def test_exit_code_reflects_update_result(self):
+        for success, code in ((True, 0), (False, 1)):
+            with self.subTest(success=success):
+                updater = Mock()
+                updater.check_git_version_remote.return_value = "2.0.0\n"
+                updater.do_update.return_value = success
+                with patch.object(monitor, "update", updater), \
+                        patch.object(sys, "argv", ["rpi-mqtt-monitor", "--update"]), \
+                        redirect_stdout(io.StringIO()), \
+                        self.assertRaises(SystemExit) as error:
+                    monitor.parse_arguments()
+                self.assertEqual(error.exception.code, code)
+                updater.do_update.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

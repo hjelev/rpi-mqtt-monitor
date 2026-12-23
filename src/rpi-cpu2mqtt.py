@@ -1941,9 +1941,11 @@ def parse_arguments():
 
     if args.update:
         version = update.check_git_version_remote(script_dir).strip()
-        update.do_update(script_dir, version, True)
+        if not update.do_update(script_dir, version, True):
+            print("Update failed.")
+            sys.exit(1)
 
-        exit()
+        sys.exit(0)
 
     if args.version:
         installed_version = config.version
