@@ -9,6 +9,7 @@ from datetime import datetime
 import socket
 import paho.mqtt.client as paho
 import json
+import unicodedata
 import math
 import random
 import os
@@ -38,9 +39,14 @@ if config.ext_sensors:
 configlanguage = configparser.ConfigParser()
 configlanguage.read(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'translations.ini'))
 
+# Per-thread language override, used to build language-independent entity IDs.
+_translation_override = threading.local()
+
+
 def get_translation(key):
     """ get the correct translation"""
-    return configlanguage.get(config.language, key, fallback=key)
+    language = getattr(_translation_override, "language", None) or config.language
+    return configlanguage.get(language, key, fallback=key)
 
 
 def check_wifi_signal(format):
@@ -458,7 +464,7 @@ def publish_rfid_reader(mqtt_client, item):
                             config_json('mfrc522', device=item[0]), qos=config.qos)
         mqtt_client.publish(f"{config.mqtt_discovery_prefix}/tag/{config.mqtt_topic_prefix}/{hostname}_mfrc522_{slug}/config",
                             json.dumps({"topic": rfid_topic(item, "/tag"), "value_template": "{{ value }}",
-                                        "device": build_device_info()}),
+                                        "device": build_device_info(), "origin": origin_info()}),
                             qos=config.qos)
     if config.use_availability:
         mqtt_client.publish(rfid_topic(item, "_availability"),
@@ -1120,8 +1126,8 @@ def print_measured_values(monitored_values):
         ("voltage",         "Voltage",     "V"),
         ("wifi_signal_dbm", "WiFi",        "dBm"),
         ("rpi5_fan_speed",  "Fan Speed",   "RPM"),
-        ("data_sent",       "Data Sent",   "MB"),
-        ("data_received",   "Data Recv",   "MB"),
+        ("data_sent",       "Data Sent",   "MiB"),
+        ("data_received",   "Data Recv",   "MiB"),
         ("intel_gpu_render", "GPU Render", "%"),
         ("intel_gpu_video",  "GPU Video",  "%"),
         ("intel_gpu_freq",   "GPU Freq",   "MHz"),
@@ -1336,7 +1342,7 @@ def handle_specific_configurations(data, what_config, device):
             "mdi:timer-outline",
             "UPS Runtime Remaining",
             "min",
-            None,
+            "duration",
             "measurement"
         )
     elif what_config == "sys_clock_speed":
@@ -1369,7 +1375,7 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:power-sleep", get_translation("sleep_state"), None, "enum")
         data["options"] = ["awake", "sleeping"]
     elif what_config == "git_update":
-        add_common_attributes(data, "mdi:git", get_translation("rpi_mqtt_monitor"), None, "update", "measurement")
+        add_common_attributes(data, "mdi:git", get_translation("rpi_mqtt_monitor"), None, "update")
         data["title"] = "Device Update"
         data["value_template"] = "{{ 'ON' if value_json.installed_ver != value_json.new_ver else 'OFF' }}"
     elif what_config == "update":
@@ -1477,9 +1483,9 @@ def handle_specific_configurations(data, what_config, device):
         if config.use_availability:
             data["availability_topic"] = data["state_topic"] + "_availability"
     elif what_config == "data_sent":
-        add_common_attributes(data, "mdi:upload", get_translation("data_sent"), "MB", None, "measurement")
+        add_common_attributes(data, "mdi:upload", get_translation("data_sent"), "MiB", "data_size", "total_increasing")
     elif what_config == "data_received":
-        add_common_attributes(data, "mdi:download", get_translation("data_received"), "MB", None, "measurement")
+        add_common_attributes(data, "mdi:download", get_translation("data_received"), "MiB", "data_size", "total_increasing")
     elif what_config == "intel_gpu_render":
         add_common_attributes(data, "mdi:expansion-card", "Intel GPU Render", "%", None, "measurement")
     elif what_config == "intel_gpu_video":
@@ -1509,11 +1515,80 @@ def handle_specific_configurations(data, what_config, device):
     elif what_config == "amd_gpu_temp":
         add_common_attributes(data, "mdi:thermometer", "AMD GPU Temperature", "°C", "temperature", "measurement")
 
+BINARY_SENSOR_CONFIGS = ("status", "display_state", "git_update", "ina219_charging_status")
+BUTTON_CONFIGS = ("restart_button", "shutdown_button", "suspend_button", "hibernate_button",
+                  "display_on", "display_off",
+                  "lock_sessions", "logout_remote_sessions", "logout_all_sessions")
+DIAGNOSTIC_CONFIGS = ("local_ipv4", "local_ipv6", "external_ipv4", "external_ipv6",
+                      "uptime", "uptime_seconds", "wifi_signal", "wifi_signal_dbm",
+                      "rpi_power_status", "status", "git_update")
+# These report the offline/sleeping state themselves, so they must stay available.
+ALWAYS_AVAILABLE_CONFIGS = ("status", "sleep_state")
+
+
+def entity_domain(what_config):
+    """Home Assistant domain an entity is published under."""
+    if what_config in BINARY_SENSOR_CONFIGS:
+        return "binary_sensor"
+    if what_config in BUTTON_CONFIGS:
+        return "button"
+    return "update" if what_config == "update" else "sensor"
+
+
+def english_name(what_config, device, name):
+    """Entity name in English, whatever language is configured."""
+    if config.language == "en":
+        return name
+    _translation_override.language = "en"
+    try:
+        if what_config == "update":  # building its full config needs the network
+            return get_translation("rpi_mqtt_monitor")
+        data = {"state_topic": ""}
+        handle_specific_configurations(data, what_config, device)
+        return data.get("name", name)
+    finally:
+        _translation_override.language = None
+
+
+def default_entity_id(domain, name):
+    """Entity ID for newly added entities: the one Home Assistant derives from the
+    device name and the English entity name. Existing entities keep their ID."""
+    text = unicodedata.normalize("NFKD", f"{hostname} {name}").encode("ascii", "ignore").decode()
+    return f"{domain}.{re.sub(r'[^a-z0-9]+', '_', text.lower()).strip('_')}"
+
+
+def origin_info():
+    """Tells Home Assistant which software sent a discovery message."""
+    return {
+        "name": "rpi-mqtt-monitor",
+        "sw_version": config.version,
+        "support_url": "https://github.com/hjelev/rpi-mqtt-monitor",
+    }
+
+
+def add_offline_availability(data):
+    """Make an entity unavailable while the service is offline or the system sleeps.
+    Service mode only: cron runs have no last will to report going offline."""
+    if not service_mode:
+        return
+    availability = [{
+        "topic": service_topics()[1],
+        "payload_available": "1",
+        "payload_not_available": "0",
+    }]
+    # availability_topic can't be combined with an availability list
+    own_topic = data.pop("availability_topic", None)
+    if own_topic:
+        availability.append({"topic": own_topic})
+    data["availability"] = availability
+    data["availability_mode"] = "all"
+
+
 def config_json(what_config, device="0", hass_api=False):
     data = build_data_template(what_config)
     handle_specific_configurations(data, what_config, device)
 
-    if "state_class" in data and data["state_class"] == "measurement" and what_config != "git_update":
+    if data.get("state_class") == "measurement" or what_config in ("data_sent", "data_received"):
         if config.expire_after_time:
             data["expire_after"] = config.expire_after_time
         if config.use_availability:
@@ -1524,6 +1599,15 @@ def config_json(what_config, device="0", hass_api=False):
         if "name" in data:
             result["friendly_name"] = data["name"]
         return result
+
+    data["origin"] = origin_info()
+    if "name" in data:
+        data["default_entity_id"] = default_entity_id(
+            entity_domain(what_config), english_name(what_config, device, data["name"]))
+    if what_config in DIAGNOSTIC_CONFIGS or what_config.startswith(device + "_ssd_"):
+        data["entity_category"] = "diagnostic"
+    if what_config not in ALWAYS_AVAILABLE_CONFIGS:
+        add_offline_availability(data)
 
     return json.dumps(data)
 
@@ -1805,7 +1889,10 @@ def _publish_to_mqtt(client, monitored_values):
                     "payload_press": payload,
                     "unique_id": hostname + "_" + key,
                     "device": build_device_info(),
+                    "origin": origin_info(),
                 }
+                data["default_entity_id"] = default_entity_id("button", data["name"])
+                add_offline_availability(data)
                 client.publish(
                     config.mqtt_discovery_prefix + "/button/" + config.mqtt_topic_prefix
                     + "/" + hostname + "_" + key + "/config",
@@ -1916,7 +2003,7 @@ def _publish_to_mqtt(client, monitored_values):
                 
     status_sensor_topic = config.mqtt_discovery_prefix + "/binary_sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_status/config"
     client.publish(status_sensor_topic, config_json('status'), qos=config.qos)
-    client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/status", "1", qos=config.qos, retain=config.retain)
+    client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/status", "1", qos=config.qos, retain=status_retain())
 
     # 'sleeping' is published by the service just before suspend. Re-asserting
     # 'awake' every cycle self-heals a late or lost message around resume.
@@ -2386,8 +2473,8 @@ def collect_monitored_values():
 
 def get_network_data():
     net_io = psutil.net_io_counters()
-    data_sent = net_io.bytes_sent / (1024 * 1024)  # Convert bytes to megabytes
-    data_received = net_io.bytes_recv / (1024 * 1024)  # Convert bytes to megabytes
+    data_sent = net_io.bytes_sent / (1024 * 1024)  # Convert bytes to mebibytes
+    data_received = net_io.bytes_recv / (1024 * 1024)  # Convert bytes to mebibytes
     return round(data_sent, 2), round(data_received, 2)
 
 
@@ -2456,10 +2543,17 @@ def update_status():
         # only run `sudo apt update` when the feature is enabled; otherwise it
         # fires every update_check_interval and can trigger sudo mail to root
         apt_updates = get_apt_updates() if config.apt_updates else None
+        update_refresh_event.clear()
         publish_update_status_to_mqtt(git_update, apt_updates)
-        stop_event.wait(config.update_check_interval)
-        if stop_event.is_set():
-            break
+        # Wait for the next check; resend the last result when Home Assistant restarts.
+        next_check = time.monotonic() + config.update_check_interval
+        while not stop_event.is_set():
+            remaining = next_check - time.monotonic()
+            if remaining <= 0:
+                break
+            if update_refresh_event.wait(min(remaining, 1)):
+                update_refresh_event.clear()
+                publish_update_status_to_mqtt(git_update, apt_updates)
 
 
 def uninstall_script():
@@ -2678,6 +2772,9 @@ def run_custom_script(script_path):
 
 def on_message(client, userdata, msg):
     global exit_flag, thread1, thread2
+    if msg.topic == hass_status_topic():
+        on_hass_status(msg)
+        return
     command = msg.payload.decode()
     print("Received message: ", command)
 
@@ -2786,6 +2883,37 @@ def service_topics():
     return command_topic, base + "/status", base + "/sleep_state"
 
 
+def status_retain():
+    """The status topic doubles as availability topic in service mode, so it must be
+    retained there: Home Assistant needs its value whenever it (re)adds an entity."""
+    return True if service_mode else config.retain
+
+
+def hass_status_topic():
+    """Topic of Home Assistant's birth message, or "" when there is nothing to resend."""
+    if not config.discovery_messages or getattr(config, "group_messages", False):
+        return ""
+    return getattr(config, "hass_status_topic", "homeassistant/status")
+
+
+def request_republish():
+    """Make both publishing threads resend their discovery messages and states."""
+    refresh_event.set()
+    update_refresh_event.set()
+
+
+def on_hass_status(msg):
+    """Home Assistant (re)started: it needs the discovery messages again."""
+    # A retained birth message only says HA started at some point in the past.
+    if msg.retain or msg.payload.decode(errors="replace").strip() != "online":
+        return
+    print("Home Assistant started, resending discovery messages")
+    # Random delay, so many hosts don't all flood the broker at the same moment.
+    timer = threading.Timer(random.uniform(1, 5), request_republish)
+    timer.daemon = True
+    timer.start()
+
+
 def start_service_client():
     """Create, connect and start the long-lived MQTT client used by --service
     (listens for commands, owns the status last will)."""
@@ -2800,7 +2928,9 @@ def start_service_client():
             print("Error: Unable to connect to MQTT broker, return code:", rc)
             return
         client.subscribe(command_topic)
-        client.publish(status_topic, "1", qos=config.qos, retain=config.retain)
+        if hass_status_topic():
+            client.subscribe(hass_status_topic())
+        client.publish(status_topic, "1", qos=config.qos, retain=status_retain())
         if getattr(config, 'sleep_state', False):
             client.publish(sleep_topic, "awake", qos=1, retain=True)
             if system_sleeping.is_set():
@@ -2817,7 +2947,7 @@ def start_service_client():
         # Reconnect quickly once the network comes back after resume.
         client.reconnect_delay_set(min_delay=1, max_delay=30)
     # set will_set to send a message when the client disconnects
-    client.will_set(status_topic, "0", qos=config.qos, retain=config.retain)
+    client.will_set(status_topic, "0", qos=config.qos, retain=status_retain())
     # connect_async + loop_start so the service keeps retrying if the
     # broker is not yet reachable at boot (covered by systemd Restart too).
     client.connect_async(config.mqtt_host, int(config.mqtt_port))
@@ -2839,7 +2969,7 @@ def on_system_sleep():
     old = client
     if old.is_connected():
         infos = [old.publish(sleep_topic, "sleeping", qos=1, retain=True),
-                 old.publish(status_topic, "0", qos=1, retain=config.retain)]
+                 old.publish(status_topic, "0", qos=1, retain=status_retain())]
         deadline = time.monotonic() + 3
         for info in infos:
             try:
@@ -2882,6 +3012,10 @@ stop_event = threading.Event()
 system_sleeping = threading.Event()
 # Set to make gather_and_send_info() publish now instead of waiting.
 refresh_event = threading.Event()
+# Same for update_status(), which publishes the update entity.
+update_refresh_event = threading.Event()
+# True when running as a service (--service) over MQTT.
+service_mode = False
 script_dir = os.path.dirname(os.path.realpath(__file__))
 # get device host name - used in mqtt topic
 # and adhere to the allowed character set
@@ -2899,6 +3033,7 @@ if __name__ == '__main__':
 
     if args.service:
         if not args.hass_api:
+            service_mode = True
             client = start_service_client()
 
             if getattr(config, 'sleep_state', False):

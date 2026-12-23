@@ -57,6 +57,10 @@ update_check_interval = 3600 # 1 hour
 # Only works when group_messages is not used
 discovery_messages = True
 
+# Topic of Home Assistant's birth message (HA default: homeassistant/status). In service mode the
+# discovery messages are resent when HA restarts. Set to "" to disable.
+hass_status_topic = "homeassistant/status"
+
 # System control configuration
 
 # Enable remote restart button in Home Assistant

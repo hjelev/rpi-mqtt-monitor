@@ -12,6 +12,32 @@
 - Read-only and dependency-free: it does not reconfigure the chip, so a vendor UPS
   script can keep running alongside it.
 
+#### Home Assistant integration
+- **Entities return right after a Home Assistant restart** — the service listens for Home
+  Assistant's birth message (`hass_status_topic`, default `homeassistant/status`) and
+  resends everything within seconds. Before, the update entity could stay unavailable
+  for up to an hour.
+- **Entities become unavailable when the machine is offline or asleep** (service mode
+  only). The Status and Sleep State entities stay available. The `status` topic is now
+  always retained in service mode.
+- IP addresses, uptime, WiFi signal, power status, SSD health and similar entities are
+  listed under **Diagnostic** on the device page.
+- New installs get the same entity IDs in every language. Existing entity IDs do not change.
+- Discovery messages identify `rpi-mqtt-monitor` as their origin.
+
+### 🐛 Bug Fixes
+
+- **Data Sent / Data Received** are now reported as MiB running totals. The values were
+  always calculated in MiB but labelled MB. Home Assistant may ask you to fix the
+  long-term statistics of these two sensors after updating.
+- UPS Runtime Remaining has the `duration` device class, and the update binary sensor
+  no longer sends an invalid `state_class`.
+
+### Notes
+
+- Home Assistant is dropping support for brokers without MQTT 5. Mosquitto 1.6 or newer
+  is fine; rpi-mqtt-monitor itself needs no change.
+
 ## v1.5.1 (2026-12-23)
 
 ### 🐛 Bug Fixes

@@ -49,6 +49,36 @@
         <li>Read-only and dependency-free: it does not reconfigure the chip, so a vendor UPS
           script can keep running alongside it.</li>
       </ul>
+      <h4>Home Assistant integration</h4>
+      <ul>
+        <li><strong>Entities return right after a Home Assistant restart</strong>: the service
+          listens for Home Assistant's birth message (<code>hass_status_topic</code>) and resends
+          everything within seconds. Before, the update entity could stay unavailable for up to
+          an hour.</li>
+        <li><strong>Entities become unavailable when the machine is offline or asleep</strong>
+          (service mode only). The Status and Sleep State entities stay available. The
+          <code>status</code> topic is now always retained in service mode.</li>
+        <li>IP addresses, uptime, WiFi signal, power status, SSD health and similar entities are
+          listed under <strong>Diagnostic</strong> on the device page.</li>
+        <li>New installs get the same entity IDs in every language. Existing entity IDs do not
+          change.</li>
+        <li>Discovery messages identify <code>rpi-mqtt-monitor</code> as their origin.</li>
+      </ul>
+
+      <h3>🐛 Bug Fixes</h3>
+      <ul>
+        <li><strong>Data Sent / Data Received</strong> are now reported as MiB running totals. The
+          values were always calculated in MiB but labelled MB. Home Assistant may ask you to fix
+          the long-term statistics of these two sensors after updating.</li>
+        <li>UPS Runtime Remaining has the <code>duration</code> device class, and the update binary
+          sensor no longer sends an invalid <code>state_class</code>.</li>
+      </ul>
+
+      <h3>Notes</h3>
+      <ul>
+        <li>Home Assistant is dropping support for brokers without MQTT 5. Mosquitto 1.6 or newer
+          is fine; rpi-mqtt-monitor itself needs no change.</li>
+      </ul>
 
       <h2>v1.5.1 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-23)</span></h2>
 

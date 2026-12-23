@@ -50,6 +50,7 @@
           <tr><td><code>mqtt_topic_prefix</code></td><td>Topic prefix (default <code>rpi-MQTT-monitor</code>)</td></tr>
           <tr><td><code>mqtt_uns_structure</code></td><td>Optional UNS prefix prepended to all topics</td></tr>
           <tr><td><code>discovery_messages</code></td><td>Publish HA auto-discovery config messages</td></tr>
+          <tr><td><code>hass_status_topic</code></td><td>Topic of HA's birth message (default <code>homeassistant/status</code>). The service resends discovery messages when HA restarts; <code>""</code> disables this</td></tr>
           <tr><td><code>service_sleep_time</code></td><td>Seconds between readings when running as a service</td></tr>
           <tr><td><code>update_check_interval</code></td><td>Seconds between update checks (default <code>3600</code>)</td></tr>
           <tr><td><code>use_availability</code></td><td>Mark sensors unavailable in HA on read failure</td></tr>

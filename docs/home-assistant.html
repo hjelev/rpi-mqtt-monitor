@@ -44,6 +44,13 @@
         <img src="images/hass-view.png" alt="Auto-created Home Assistant device" />
       </figure>
 
+      <h3>Availability</h3>
+      <p>When running as a service, all entities become unavailable while the machine is offline or
+        asleep, except <strong>Status</strong> and <strong>Sleep State</strong>. After a Home Assistant
+        restart the service resends its discovery messages within seconds. If you changed the birth
+        message topic in Home Assistant, set <code>hass_status_topic</code> to match.</p>
+      <p>Home Assistant requires a broker that supports MQTT 5, such as Mosquitto 1.6 or newer.</p>
+
       <h2>Home Assistant API</h2>
       <p>API mode sends readings over HTTP to Home Assistant. Create a long-lived access token
         from your Home Assistant user profile and configure the reachable base URL and token in
