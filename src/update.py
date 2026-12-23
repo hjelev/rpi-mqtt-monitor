@@ -69,14 +69,36 @@ def ensure_git_safe_directory(script_dir):
     this, modern git refuses describe/ls-remote/pull with a 'dubious ownership'
     error, which silently breaks the version check and the update button.
     """
+    # git only honours the top level of the repo, not a subdirectory such as src/
+    repo_dir = os.path.abspath(script_dir)
+    while not os.path.exists(os.path.join(repo_dir, '.git')):
+        parent = os.path.dirname(repo_dir)
+        if parent == repo_dir:
+            return
+        repo_dir = parent
+
     try:
-        subprocess.run(['/usr/bin/git', 'config', '--global', '--add', 'safe.directory', script_dir],
+        current = subprocess.run(['/usr/bin/git', 'config', '--global', '--get-all', 'safe.directory'],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        entries = current.stdout.splitlines()
+        if repo_dir in entries or '*' in entries:
+            return
+
+        # git replaces the file on write, so as root it would take ownership of the
+        # user's ~/.gitconfig (the service sets HOME to the user's home): restore it.
+        gitconfig = os.path.expanduser('~/.gitconfig')
+        owner = os.stat(gitconfig if os.path.exists(gitconfig) else os.path.dirname(gitconfig))
+        subprocess.run(['/usr/bin/git', 'config', '--global', '--add', 'safe.directory', repo_dir],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if os.geteuid() == 0 and os.path.exists(gitconfig):
+            os.chown(gitconfig, owner.st_uid, owner.st_gid)
     except Exception as e:
         print("Warning: could not set git safe.directory: {}".format(e))
 
 
 def check_git_version_remote(script_dir):
+    # --refs drops the peeled "^{}" entries git lists for annotated tags, which would
+    # otherwise sort last and be taken as the latest version (e.g. "1.5.0^{}").
     ensure_git_safe_directory(script_dir)
     full_cmd = "/usr/bin/git -C {} ls-remote --tags --refs origin | awk -F'/' '{{print $3}}' | sort -V | tail -n 1".format(script_dir)
     try:

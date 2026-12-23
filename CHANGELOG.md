@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.5.1 (2026-12-23)
+
+### 🐛 Bug Fixes
+
+- **Update check reported `1.5.0^{}`** — git lists an extra `^{}` entry for annotated
+  tags, which was picked up as the latest version. Home Assistant showed a wrong
+  version and a broken release link. Updating to 1.5.1 also corrects the version
+  stored in `config.py`.
+- **`~/.gitconfig` kept growing** — every update check added another `safe.directory`
+  entry. The entry is now added only once, and `~/.gitconfig` stays owned by your user
+  when the service runs as root. Duplicates left by earlier versions are harmless and
+  are not removed automatically.
+- **`safe.directory` pointed at `src/`**, which git ignores. It now points at the
+  repository root, so version checks and updates work when the service user does not
+  own the files.
+
 ## v1.5.0 (2026-12-16)
 
 A big feature release for desktops, home labs and tinkerers: **sleep/wake awareness**,

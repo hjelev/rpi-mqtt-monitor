@@ -36,6 +36,23 @@
     <main class="content">
       <h1>Changelog</h1>
 
+      <h2>v1.5.1 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-23)</span></h2>
+
+      <h3>🐛 Bug Fixes</h3>
+      <ul>
+        <li><strong>Update check reported <code>1.5.0^{}</code></strong>: git lists an extra
+          <code>^{}</code> entry for annotated tags, which was picked up as the latest version.
+          Home Assistant showed a wrong version and a broken release link. Updating to 1.5.1 also
+          corrects the version stored in <code>config.py</code>.</li>
+        <li><strong><code>~/.gitconfig</code> kept growing</strong>: every update check added
+          another <code>safe.directory</code> entry. It is now added only once, and the file stays
+          owned by your user when the service runs as root. Duplicates left by earlier versions
+          are harmless and are not removed automatically.</li>
+        <li><strong><code>safe.directory</code> pointed at <code>src/</code></strong>, which git
+          ignores. It now points at the repository root, so version checks and updates work when
+          the service user does not own the files.</li>
+      </ul>
+
       <h2>v1.5.0 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-16)</span></h2>
 
       <p>A big feature release for desktops, home labs and tinkerers: <strong>sleep/wake
