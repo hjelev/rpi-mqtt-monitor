@@ -1449,7 +1449,9 @@ def config_json(what_config, device="0", hass_api=False):
             data["availability_topic"] = f"{data['state_topic']}_availability"
 
     if hass_api:
-        result = {key: data[key] for key in ["name", "icon", "state_class", "unit_of_measurement", "device_class", "unique_id", "value_template"] if key in data}
+        result = {key: data[key] for key in ["icon", "state_class", "unit_of_measurement", "device_class"] if key in data}
+        if "name" in data:
+            result["friendly_name"] = data["name"]
         return result
 
     return json.dumps(data)
@@ -1589,74 +1591,80 @@ def _disk_detail_name(key):
 
 
 def publish_to_hass_api(monitored_values):
-    for param, value in monitored_values.items():
-        if param == 'user_sessions':
-            if value is not None:
+    results = []
+    with requests.Session() as session:
+        for param, value in monitored_values.items():
+            if param == 'user_sessions':
                 attributes = config_json("user_sessions", "0", True)
-                attributes.update(user_sessions_attributes(value))
-                send_sensor_data_to_home_assistant(f"sensor.{hostname.replace('-','_')}_user_sessions",
-                                                   len(value), attributes)
-        elif value:
+                if value is not None:
+                    attributes.update(user_sessions_attributes(value))
+                results.append(send_sensor_data_to_home_assistant(
+                    f"sensor.{hostname.replace('-','_')}_user_sessions",
+                    len(value) if value is not None else None, attributes, session=session))
+                continue
             if param == 'drive_temps' and isinstance(value, dict):
                 for device, temp in value.items():
                     entity_id = f"sensor.{hostname.replace('-','_')}_{device}_temp"
                     state = temp
                     attributes = config_json(device + "_temp", device, True)
-                    send_sensor_data_to_home_assistant(entity_id, state, attributes)
+                    results.append(send_sensor_data_to_home_assistant(entity_id, state, attributes, session=session))
             elif param == 'ssd_health' and isinstance(value, dict):
                 for device, metrics in value.items():
                     for metric, mval in metrics.items():
                         key = device + "_ssd_" + metric
                         entity_id = f"sensor.{hostname.replace('-','_')}_{key}"
                         attributes = config_json(key, device, True)
-                        send_sensor_data_to_home_assistant(entity_id, mval, attributes)
+                        results.append(send_sensor_data_to_home_assistant(entity_id, mval, attributes, session=session))
             elif param == 'used_space_paths' and isinstance(value, dict):
                 for name, used in value.items():
                     entity_id = f"sensor.{hostname.replace('-','_')}_used_space_{name}"
                     attributes = config_json("used_space_" + name, name, True)
-                    send_sensor_data_to_home_assistant(entity_id, used, attributes)
+                    results.append(send_sensor_data_to_home_assistant(entity_id, used, attributes, session=session))
             elif param == 'disk_details' and isinstance(value, dict):
                 for key, size in value.items():
-                    if size is None:
-                        continue
                     entity_id = f"sensor.{hostname.replace('-','_')}_{key}"
                     attributes = config_json(key, _disk_detail_name(key), True)
-                    send_sensor_data_to_home_assistant(entity_id, size, attributes)
+                    results.append(send_sensor_data_to_home_assistant(entity_id, size, attributes, session=session))
             elif param == 'iperf3' and isinstance(value, dict):
                 for name, mbps in value.items():
-                    if mbps is None:
-                        continue
                     entity_id = f"sensor.{hostname.replace('-','_')}_iperf3_{name}"
                     attributes = config_json("iperf3_" + name, name, True)
-                    send_sensor_data_to_home_assistant(entity_id, mbps, attributes)
+                    results.append(send_sensor_data_to_home_assistant(entity_id, mbps, attributes, session=session))
             else:
                 entity_id = f"sensor.{hostname.replace('-','_')}_{param}"
                 state = value
                 attributes = config_json(param, "0", True)
-                send_sensor_data_to_home_assistant(entity_id, state, attributes)
+                results.append(send_sensor_data_to_home_assistant(entity_id, state, attributes, session=session))
+    return all(results)
 
 
-def send_sensor_data_to_home_assistant(entity_id, state, attributes):
-    home_assistant_url = config.hass_host
-    api_token = config.hass_token
-    url = f"{home_assistant_url}/api/states/{entity_id}"
+def send_sensor_data_to_home_assistant(entity_id, state, attributes, session=None):
+    url = f"{config.hass_host.strip().rstrip('/')}/api/states/{entity_id}"
     headers = {
-        "Authorization": f"Bearer {api_token}",
+        "Authorization": f"Bearer {config.hass_token}",
         "Content-Type": "application/json"
     }
     data = {
-        "state": state,
+        "state": "unavailable" if state is None else state,
         "attributes": attributes
     }
+    client = session if session is not None else requests
     try:
-        response = requests.post(url, headers=headers, json=data, timeout=10)
+        response = client.post(url, headers=headers, json=data, timeout=10,
+                               allow_redirects=False)
     except requests.RequestException as e:
-        print(f"Failed to update {entity_id}: {e}")
-        return
-    if response.status_code in [200, 201]:
-        pass
+        # Exception text and response bodies can contain credentials or proxy details.
+        print(f"Failed to update {entity_id}: {type(e).__name__}. Check the HA URL and network connection.")
+        return False
+    if response.status_code in (200, 201):
+        return True
+    if response.status_code == 401:
+        print(f"Failed to update {entity_id}: unauthorized. Check hass_token and create a new long-lived access token if needed.")
+    elif response.status_code == 403:
+        print(f"Failed to update {entity_id}: forbidden. Check the token user's permissions and reverse proxy access rules.")
     else:
-        print(f"Failed to update {entity_id}: {response.status_code} - {response.text}")
+        print(f"Failed to update {entity_id}: HTTP {response.status_code}. Check hass_host and Home Assistant's logs.")
+    return False
 
 
 def publish_to_mqtt(monitored_values):
@@ -2330,7 +2338,8 @@ def gather_and_send_info():
 
         if args.hass_api:
             if config.hass_host != "your_hass_host" and config.hass_token != "your_hass_token":
-                publish_to_hass_api(monitored_values)
+                if not publish_to_hass_api(monitored_values) and not args.service:
+                    sys.exit(1)
             else:
                 print("Error: Home Assistant API host or token not configured.")
                 sys.exit(1) 
