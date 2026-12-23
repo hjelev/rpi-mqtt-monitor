@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### ✨ New Features
+
+#### INA219 current / voltage sensor (UPS)
+- New `ina219` type for `ext_sensors` reads an INA219 over I²C, as found on UPS
+  boards such as the Waveshare UPS Module 3S and UPS HAT (B)/(C) (#269).
+- Publishes **Voltage**, **Current** and **Power**. With `battery_cells` set it also
+  publishes **Battery** (%) and a **Charging** binary sensor.
+- Read-only and dependency-free: it does not reconfigure the chip, so a vendor UPS
+  script can keep running alongside it.
+
 ## v1.5.1 (2026-12-23)
 
 ### 🐛 Bug Fixes

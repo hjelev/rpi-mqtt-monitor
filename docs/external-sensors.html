@@ -35,8 +35,8 @@
 
     <main class="content">
       <h1>External Sensors</h1>
-      <p>Supports DS18B20 (1-Wire temperature) and SHT21 (I²C temperature + humidity) sensors,
-        and MFRC522 / RC522 RFID readers.</p>
+      <p>Supports DS18B20 (1-Wire temperature), SHT21 (I²C temperature + humidity) and INA219
+        (I²C current / voltage, e.g. UPS boards) sensors, and MFRC522 / RC522 RFID readers.</p>
 
       <p>Configure in <code>config.py</code>:</p>
       <pre><code>ext_sensors = [
@@ -61,6 +61,27 @@
         <li>Live scans need the systemd service and MQTT. Run <code>rpi-mqtt-monitor --display</code>
           to check the reader is detected.</li>
       </ul>
+
+      <h2>INA219 (UPS current / voltage)</h2>
+      <p>An INA219 on I²C — for example on a Waveshare UPS Module 3S — reports voltage, current
+        and power. Set <code>battery_cells</code> to also get battery percent and a charging sensor.
+        Enable I²C (<code>sudo raspi-config</code> → Interface Options → I2C) and find the address
+        with <code>i2cdetect -y 1</code>.</p>
+      <pre><code>ext_sensors = [
+    ["UPS", "ina219", 0x41, None, {"shunt_ohms": 0.01, "battery_cells": 3}],
+]</code></pre>
+      <table>
+        <thead><tr><th>Option</th><th>Default</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>shunt_ohms</code></td><td><code>0.1</code></td><td>Shunt resistor on the board (Waveshare UPS 3S: <code>0.01</code>)</td></tr>
+          <tr><td><code>battery_cells</code></td><td><code>0</code></td><td>Li-ion cells in series; <code>0</code> turns off the battery and charging sensors</td></tr>
+          <tr><td><code>cell_empty_v</code> / <code>cell_full_v</code></td><td><code>3.0</code> / <code>4.2</code></td><td>Cell voltage counted as 0 % / 100 %</td></tr>
+          <tr><td><code>charge_threshold</code></td><td><code>0.05</code></td><td>Current (A) above which the battery counts as charging</td></tr>
+          <tr><td><code>invert_current</code></td><td><code>False</code></td><td>Flip the sign if charging shows as negative current</td></tr>
+          <tr><td><code>bus</code> / <code>samples</code></td><td><code>1</code> / <code>5</code></td><td>I²C bus number / readings averaged per update</td></tr>
+        </tbody>
+      </table>
+      <p>Battery percent is estimated from pack voltage, so it reads high while charging.</p>
 
       <p>Full setup guide:
         <a href="https://github.com/hjelev/rpi-mqtt-monitor/wiki/External-Sensors" target="_blank" rel="noopener">External Sensors wiki</a>.</p>
