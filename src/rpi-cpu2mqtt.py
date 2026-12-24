@@ -3052,7 +3052,8 @@ if __name__ == '__main__':
         thread1.start()
 
         if not args.hass_api:
-            if config.update:
+            # update_status() publishes all three, each one only if it is enabled
+            if config.update or getattr(config, 'git_update', False) or getattr(config, 'apt_updates', False):
                 thread2 = threading.Thread(target=update_status)
                 thread2.daemon = True  # Set thread2 as a daemon thread
                 thread2.start()
