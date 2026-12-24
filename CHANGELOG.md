@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.5.3 (2026-12-24)
+
+### 🐛 Bug Fixes
+
+- **Only one NVMe temperature was reported** on machines with several NVMe drives.
+  With `drive_temps` enabled each drive now has its own sensor, named after its device
+  (`nvme0`, `nvme1`). With a single drive the sensor is still `nvme` (#285).
+- **`git_update` and `apt_updates` were not published with `update = False`** — the
+  three settings now work independently (#284).
+
+### ⚠️ Before you update
+
+- With several NVMe drives, the old `nvme` temperature sensor gets no new values and can
+  be deleted in Home Assistant.
+- `git_update` is on by default. If you only set `update = False`, the "update available"
+  sensor will now appear and the remote repository is checked every
+  `update_check_interval`. Set `git_update = False` to turn it off.
+
 ## v1.5.2 (2026-12-24)
 
 ### ✨ New Features

@@ -36,6 +36,27 @@
     <main class="content">
       <h1>Changelog</h1>
 
+      <h2>v1.5.3 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-24)</span></h2>
+
+      <h3>🐛 Bug Fixes</h3>
+      <ul>
+        <li><strong>Only one NVMe temperature was reported</strong> on machines with several NVMe
+          drives. With <code>drive_temps</code> enabled each drive now has its own sensor, named
+          after its device (<code>nvme0</code>, <code>nvme1</code>). With a single drive the sensor
+          is still <code>nvme</code>.</li>
+        <li><strong><code>git_update</code> and <code>apt_updates</code> were not published with
+          <code>update = False</code></strong>: the three settings now work independently.</li>
+      </ul>
+
+      <h3>⚠️ Before you update</h3>
+      <ul>
+        <li>With several NVMe drives, the old <code>nvme</code> temperature sensor gets no new values
+          and can be deleted in Home Assistant.</li>
+        <li><code>git_update</code> is on by default. If you only set <code>update = False</code>, the
+          "update available" sensor will now appear and the remote repository is checked every
+          <code>update_check_interval</code>. Set <code>git_update = False</code> to turn it off.</li>
+      </ul>
+
       <h2>v1.5.2 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-24)</span></h2>
 
       <h3>✨ New Features</h3>
