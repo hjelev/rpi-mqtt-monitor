@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.5.4 (2026-12-27)
+
+### 🐛 Bug Fixes
+
+- **Updating failed on systems with git older than 2.27** (for example Raspberry Pi OS /
+  Debian Buster). Since v1.5.2 the updater used a `git pull` option that those versions
+  refuse, so the Home Assistant update button and `--update` did nothing.
+
+### ⚠️ Before you update
+
+- If you run v1.5.2 or v1.5.3 with git older than 2.27 (check with `git --version`), the
+  broken updater cannot install this fix. Update once by hand from the
+  `rpi-mqtt-monitor` folder; later updates work normally again:
+
+  ```bash
+  git pull --ff-only
+  rpi_mon_env/bin/python3 src/rpi-cpu2mqtt.py --update
+  sudo systemctl restart rpi-mqtt-monitor
+  ```
+
 ## v1.5.3 (2026-12-24)
 
 ### 🐛 Bug Fixes
