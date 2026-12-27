@@ -166,7 +166,10 @@ def do_update(script_dir, version=config.version, git_update=True, config_update
         print(":: Updating git repository", script_dir)
         ensure_git_safe_directory(script_dir)
         try:
-            result = subprocess.run(['/usr/bin/git', '-C', script_dir, 'pull', '--ff-only', '--autostash'],
+            # Set autostash through the config: git < 2.27 (e.g. Debian Buster) refuses
+            # 'pull --autostash' without --rebase, but ignores a config it doesn't know.
+            result = subprocess.run(['/usr/bin/git', '-C', script_dir, '-c', 'merge.autoStash=true',
+                                     'pull', '--ff-only'],
                                     check=True, universal_newlines=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             print(result.stdout)

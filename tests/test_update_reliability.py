@@ -58,8 +58,8 @@ class RequirementsTests(unittest.TestCase):
                 patch.object(updater, "install_requirements") as install:
             self.assertFalse(updater.do_update("/tmp/repo/src"))
         install.assert_not_called()
-        self.assertEqual(run.call_args_list[0].args[0][-3:],
-                         ["pull", "--ff-only", "--autostash"])
+        self.assertEqual(run.call_args_list[0].args[0][-4:],
+                         ["-c", "merge.autoStash=true", "pull", "--ff-only"])
 
 
 @unittest.skipUnless(os.path.exists("/usr/bin/git"), "git unavailable")
