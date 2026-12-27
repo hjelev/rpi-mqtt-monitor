@@ -51,8 +51,8 @@
         <li>If you run v1.5.2 or v1.5.3 with git older than 2.27 (check with
           <code>git --version</code>), the broken updater cannot install this fix. Update once by
           hand from the <code>rpi-mqtt-monitor</code> folder; later updates work normally again:
-          <code>git pull --ff-only</code>, then
-          <code>rpi_mon_env/bin/python3 src/rpi-cpu2mqtt.py --update</code>, then
+          <code>sudo env HOME="$HOME" git pull --ff-only</code>, then
+          <code>sudo env HOME="$HOME" rpi_mon_env/bin/python3 src/rpi-cpu2mqtt.py --update</code>, then
           <code>sudo systemctl restart rpi-mqtt-monitor</code>.</li>
       </ul>
 

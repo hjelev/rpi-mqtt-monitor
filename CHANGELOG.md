@@ -15,8 +15,8 @@
   `rpi-mqtt-monitor` folder; later updates work normally again:
 
   ```bash
-  git pull --ff-only
-  rpi_mon_env/bin/python3 src/rpi-cpu2mqtt.py --update
+  sudo env HOME="$HOME" git pull --ff-only
+  sudo env HOME="$HOME" rpi_mon_env/bin/python3 src/rpi-cpu2mqtt.py --update
   sudo systemctl restart rpi-mqtt-monitor
   ```
 
