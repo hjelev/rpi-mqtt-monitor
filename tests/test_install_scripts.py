@@ -83,6 +83,7 @@ class ConfigPromptTests(ScriptTestCase):
 class InstallStepTests(ScriptTestCase):
     """Steps of install.sh, with the commands they use replaced by shell functions."""
     STUBS = ('ask() { :; }; printm() { :; }; print_info() { echo "$1"; }; print_warn() { echo "$1"; }\n'
+             'print_yellow() { echo "$1"; }\n'
              'print_green() { echo "$1"; }; print_err() { echo "ERROR $1"; }\n'
              'deactivate() { :; }; dpkg() { echo python3-venv; }; sudo() { echo "SUDO $*"; }\n'
              'crontab() { if [ "$1" = -l ]; then echo "$CRON"; else cat "$1" > installed; fi; }\n')
@@ -116,11 +117,29 @@ class InstallStepTests(ScriptTestCase):
         for answer, seconds in (('10', 600), ('', 120), ('08', 480)):
             with self.subTest(answer=answer):
                 result, config = self.step(
-                    'set_interval set_cron', 'python=python3; hass_api=; set_cron',
+                    'set_interval cron_schedule set_cron', 'python=python3; hass_api=; set_cron',
                     config='service_sleep_time = 120\nexpire_after_time = 3*service_sleep_time\n',
                     answers=answer + '\n')
                 self.assertEqual(result.returncode, 0, result.stdout)
                 self.assertIn('service_sleep_time = {}\n'.format(seconds), config)
+
+    def test_cron_schedule(self):
+        for minutes, expected in (('1', '*/1 * * * *'), ('08', '*/8 * * * *'), ('59', '*/59 * * * *'),
+                                  ('60', '0 */1 * * *'), ('120', '0 */2 * * *'), ('1440', '0 0 * * *'),
+                                  ('0', ''), ('90', ''), ('1500', ''), ('abc', ''), ('-5', ''), ('2 3', '')):
+            with self.subTest(minutes=minutes):
+                result = self.bash('load "$1/install.sh" cron_schedule; cron_schedule "$2"', ROOT, minutes)
+                self.assertEqual(result.stdout.strip(), expected)
+                self.assertEqual(result.returncode == 0, bool(expected))
+
+    def test_cron_asks_again_until_the_interval_is_possible(self):
+        result, config = self.step('set_interval cron_schedule set_cron',
+                                   'python=python3; hass_api=; set_cron',
+                                   config='service_sleep_time = 120\n', answers='90\nabc\n120\n')
+        self.assertEqual(result.stdout.count('Please enter'), 2)
+        self.assertEqual(config, 'service_sleep_time = 7200\n')
+        with open(os.path.join(self.tmp, 'installed')) as f:
+            self.assertIn('0 */2 * * * cd ', f.read())
 
     def test_connection_mode_of_a_kept_config(self):
         unset = 'mqtt_host = "ip address or host"\n', 'hass_host = "your_hass_host"\n'
@@ -146,6 +165,30 @@ class InstallStepTests(ScriptTestCase):
     def test_installed_version_is_the_plain_tag(self):
         with open(os.path.join(ROOT, 'install.sh')) as f:
             self.assertIn('git describe --tags --abbrev=0', f.read())
+
+
+class DownloadTests(ScriptTestCase):
+    def main(self, clone, pull='true'):
+        """Run main() of remote_install.sh; git clone and pull are the given commands."""
+        return self.bash('load "$1/remote_install.sh" main\n' + InstallStepTests.STUBS +
+                         'welcome() { :; }; print_section() { :; }\n'
+                         'git() { case "$1" in clone) echo CLONE; ' + clone + ' ;; pull) ' + pull + ' ;; esac; }\n'
+                         'bash() { echo "RUN $* in $(basename "$PWD")"; }\nmain', ROOT)
+
+    def test_failed_download_stops(self):
+        result = self.main('false')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('ERROR', result.stdout)
+        self.assertNotIn('RUN', result.stdout)
+
+    def test_download_is_installed(self):
+        self.assertIn('RUN install.sh in rpi-mqtt-monitor', self.main('mkdir rpi-mqtt-monitor').stdout)
+
+    def test_existing_download_is_used_again(self):
+        os.makedirs(os.path.join(self.tmp, 'rpi-mqtt-monitor', '.git'))
+        result = self.main('false', pull='false')
+        self.assertNotIn('CLONE', result.stdout)
+        self.assertIn('RUN install.sh in rpi-mqtt-monitor', result.stdout)
 
 
 class UninstallTests(ScriptTestCase):

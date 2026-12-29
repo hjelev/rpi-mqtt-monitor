@@ -162,17 +162,20 @@ uninstall() {
 main() {
     welcome
 
-    if git --version &>/dev/null; then
-        git=$(which git)
-    else
+    if ! git --version &>/dev/null; then
         print_info "Git not found — installing..."
         sudo apt-get install -y git
     fi
 
     print_section "Cloning rpi-mqtt-monitor repository"
-    git clone https://github.com/hjelev/rpi-mqtt-monitor.git
-    cd rpi-mqtt-monitor
-    git pull
+    if [ -d rpi-mqtt-monitor/.git ]; then
+        print_info "Already downloaded, updating it"
+    elif ! git clone https://github.com/hjelev/rpi-mqtt-monitor.git; then
+        print_err "Could not download rpi-mqtt-monitor, see the message above."
+        exit 1
+    fi
+    cd rpi-mqtt-monitor || exit 1
+    git pull || print_warn "Could not update the downloaded copy, installing it as it is."
     bash install.sh
 }
 

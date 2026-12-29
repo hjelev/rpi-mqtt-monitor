@@ -1,5 +1,6 @@
 import ast
 import os
+import re
 import stat
 import subprocess
 import config
@@ -139,7 +140,7 @@ def update_config_version(version, script_dir):
 
     print(":: Updating config version to {}".format(version))
     replace_file(config_path, ''.join(
-        'version = "{}"\n'.format(version) if 'version = ' in line else line for line in lines))
+        'version = "{}"\n'.format(version) if re.match(r'version\s*=', line) else line for line in lines))
 
 
 def install_requirements(script_dir):
@@ -175,6 +176,31 @@ def roll_back(script_dir, commit):
         print(":: Went back to the version from before the update")
     else:
         print(":: Could not go back to the previous version: {}".format(result.stderr.strip()))
+
+
+def saved_changes(script_dir):
+    """The newest git stash entry, or None."""
+    result = subprocess.run(['/usr/bin/git', '-C', script_dir, 'rev-parse', '--verify', '--quiet', 'refs/stash'],
+                            universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def undo_conflict(script_dir, commit, old_stash):
+    """Return to the previous commit with the local changes applied again, after they
+    conflicted with the new version. git has kept them in a new stash entry then; without
+    one nothing is touched, as resetting would lose them."""
+    stash = saved_changes(script_dir)
+    if not commit or not stash or stash == old_stash:
+        print(":: Resolve the conflicts by hand in {}".format(script_dir))
+        return
+    for command in (['reset', '--hard', commit], ['stash', 'pop']):
+        result = subprocess.run(['/usr/bin/git', '-C', script_dir] + command, universal_newlines=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.returncode != 0:
+            print(":: Could not restore the previous version, your changes are in 'git stash': {}".format(
+                (result.stderr or result.stdout).strip()))
+            return
+    print(":: Went back to the version from before the update, with your changes")
 
 
 def restore_ownership(script_dir):
@@ -218,6 +244,7 @@ def _do_update(script_dir, version, git_update, config_update, progress_cb):
         print(":: Updating git repository", script_dir)
         ensure_git_safe_directory(script_dir)
         previous = current_commit(script_dir)
+        old_stash = saved_changes(script_dir)
         try:
             # Set autostash through the config: git < 2.27 (e.g. Debian Buster) refuses
             # 'pull --autostash' without --rebase, but ignores a config it doesn't know.
@@ -233,8 +260,9 @@ def _do_update(script_dir, version, git_update, config_update, progress_cb):
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
             if conflicts.stdout.strip():
-                print(":: Local configuration conflicts need resolving before updating: "
-                      + conflicts.stdout.strip())
+                print(":: Not updated, your local changes conflict with the new version: "
+                      + ", ".join(conflicts.stdout.split("\n")[:-1]))
+                undo_conflict(script_dir, previous, old_stash)
                 return False
         except subprocess.CalledProcessError as e:
             # Surface the failure (visible in journalctl) instead of letting the

@@ -521,6 +521,18 @@ set_interval() {
     sed -i -E "s/^service_sleep_time = [0-9]+/service_sleep_time = $((10#$1))/" src/config.py
 }
 
+# Print the crontab schedule for an interval in minutes. Cron can only repeat every 1-59
+# minutes or every whole number of hours (up to a day); fails for anything else.
+cron_schedule() {
+    [[ "$1" =~ ^[0-9]{1,4}$ ]] || return 1
+    local min=$(( 10#$1 ))
+    if (( min >= 1 && min <= 59 )); then echo "*/${min} * * * *"
+    elif (( min == 1440 )); then echo "0 0 * * *"
+    elif (( min >= 60 && min < 1440 && min % 60 == 0 )); then echo "0 */$(( min / 60 )) * * *"
+    else return 1
+    fi
+}
+
 set_cron() {
     printm "Setting up cron job"
     cwd=$(pwd)
@@ -531,15 +543,21 @@ set_cron() {
         print_warn "To recreate it, remove the entry below and re-run the installer:"
         printf "\n     ${CYAN}%s${R}\n\n" "${cronfound}"
     else
-        ask "How often should the script run? (minutes, default: 2): "
-        read MIN
-        printf "\n"
-        if [ -z "$MIN" ]; then MIN=2; fi
-        local entry="*/${MIN} * * * * cd ${cwd}; ${python} ${cwd}/src/rpi-cpu2mqtt.py${hass_api}"
+        local schedule
+        while true; do
+            ask "How often should the script run? (minutes, default: 2): "
+            read -r MIN || MIN=2
+            printf "\n"
+            if [ -z "$MIN" ]; then MIN=2; fi
+            if schedule=$(cron_schedule "$MIN"); then break; fi
+            print_yellow "Please enter 1 to 59 minutes, or whole hours up to a day (60, 120, ... 1440)."
+        done
+        MIN=$(( 10#$MIN ))
+        local entry="${schedule} cd ${cwd}; ${python} ${cwd}/src/rpi-cpu2mqtt.py${hass_api}"
         print_info "Adding to crontab: ${entry}"
         echo "$entry" >> tempcron
         crontab tempcron
-        if [[ "$MIN" =~ ^[0-9]+$ ]]; then set_interval $(( 10#$MIN * 60 )); fi
+        set_interval $(( MIN * 60 ))
         print_green "Cron job created (runs every ${MIN} minute(s))"
     fi
     rm -f tempcron

@@ -75,6 +75,31 @@ class ExternalSensorNameTests(PublishingTestCase):
         self.assertEqual(data["state_topic"], BASE + "ds18b20_status_Attic-1")
 
 
+class ReadErrorTests(PublishingTestCase):
+    def test_failed_reading_is_never_a_temperature(self):
+        for use_availability in (False, True):
+            with self.subTest(use_availability=use_availability):
+                sensors = [["A", "ds18b20", "x", 21.0], ["B", "ds18b20", 0, -300], ["C", "sht21", 0, [-300, 0]]]
+                self.replace(config, "ext_sensors", sensors)
+                self.replace(config, "use_availability", use_availability)
+                driver = Mock()
+                driver.sensor_DS18B20.return_value = -300.0
+                driver.get_available_sensors.return_value = []
+                self.replace(monitor, "ds18b20", driver, create=True)
+                self.replace(monitor, "SHT21", Mock(side_effect=OSError), create=True)
+                values = {"ext_sensors": monitor.read_ext_sensors()}
+                self.assertEqual([s[3] for s in sensors], [None, None, [None, None]])
+                sent = self.publish(values)
+                self.assertIsNone(sent[BASE + "ds18b20_status_A"])
+                self.assertNotIn(-300, sent.values())
+
+    def test_good_reading_is_kept(self):
+        sensors = [["A", "ds18b20", "x", None]]
+        self.replace(config, "ext_sensors", sensors)
+        self.replace(monitor, "ds18b20", Mock(sensor_DS18B20=Mock(return_value=-5.5)), create=True)
+        self.assertEqual(monitor.read_ext_sensors()[0][3], -5.5)
+
+
 class SlugTests(PublishingTestCase):
     def test_colliding_disks_are_all_monitored(self):
         self.replace(config, "used_space_paths", [

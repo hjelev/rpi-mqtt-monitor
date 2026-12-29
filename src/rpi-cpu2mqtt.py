@@ -402,17 +402,15 @@ def read_ext_sensors():
                 available = ds18b20.get_available_sensors()
                 if not available:
                     print("Error: no DS18B20 sensors found on 1-wire bus")
-                    if config.use_availability:
-                        item[3] = None
+                    item[3] = None
                     continue
                 item[2] = available[0]
             temp = ds18b20.sensor_DS18B20(sensor_id=item[2])
             item[3] = temp
-            # in case that some error occurs during reading, we get -300
+            # -300 means a read error: never report it as a temperature
             if temp==-300:
                 print ("Error while reading sensor %s, %s" % (item[1], item[2]))
-                if config.use_availability:
-                    item[3] = None
+                item[3] = None
         if item[1] == "sht21":
             try:
                 with SHT21(1) as sht21:
@@ -421,11 +419,10 @@ def read_ext_sensors():
                     hum = sht21.read_humidity()
                     hum = '%2.1f' % hum
                     item[3] = [temp, hum]
-            # in case we have any problems to read the sensor, we continue and keep default values
+            # don't keep the previous values, or the -300 placeholder from config.py
             except Exception:
                 print ("Error while reading sensor %s" % item[1])
-                if config.use_availability:
-                    item[3] = [None, None]
+                item[3] = [None, None]
         if item[1] == "mfrc522":
             # In service mode a background thread owns the reader and keeps
             # item[3] (last scanned tag) up to date. Otherwise take one reading.
@@ -1268,6 +1265,8 @@ def print_measured_values(monitored_values):
                         text += " charging"
                 lines.append(_row(item[0], f"{WHITE}{text}{R}"))
             elif item[1] == "sht21":
+                if item[3][0] is None:
+                    continue
                 lines.append(_row(item[0], f"{WHITE}{item[3][0]}°C  {item[3][1]}%{R}"))
             else:
                 lines.append(_row(item[0], f"{WHITE}{item[3]}°C{R}"))

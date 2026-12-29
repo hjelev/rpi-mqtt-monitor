@@ -57,6 +57,7 @@ class RequirementsTests(unittest.TestCase):
         pull = subprocess.CompletedProcess([], 0, stdout="Applied autostash.", stderr="")
         conflict = subprocess.CompletedProcess([], 0, stdout="src/config.py.example\n", stderr="")
         with patch.object(updater, "ensure_git_safe_directory"), \
+                patch.object(updater, "saved_changes", return_value=None), \
                 patch.object(updater.subprocess, "run", side_effect=[head, pull, conflict]) as run, \
                 patch.object(updater, "install_requirements") as install:
             self.assertFalse(updater.do_update("/tmp/repo/src"))
@@ -106,6 +107,46 @@ class GitIntegrationTests(unittest.TestCase):
             self.assertEqual(local.read_text(), "setting = True\n")
             self.assertTrue((checkout / "release.txt").exists())
 
+    def test_conflict_with_local_changes_goes_back_and_keeps_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            origin = Path(directory) / "origin"
+            checkout = Path(directory) / "checkout"
+            origin.mkdir()
+            self.git("init", cwd=origin)
+            for name in ("code.py", "other.py", "stashed.py"):
+                (origin / name).write_text("old\n")
+            self.git("add", ".", cwd=origin)
+            self.git("commit", "-m", "initial", cwd=origin)
+            self.git("clone", str(origin), str(checkout), cwd=origin)
+            self.git("config", "user.name", "Test", cwd=checkout)
+            self.git("config", "user.email", "test@example.invalid", cwd=checkout)
+            # an older stash of the user must survive
+            (checkout / "stashed.py").write_text("for later\n")
+            self.git("stash", cwd=checkout)
+            stash = self.git("rev-parse", "refs/stash", cwd=checkout)
+            before = self.git("rev-parse", "HEAD", cwd=checkout)
+            (checkout / "code.py").write_text("mine\n")
+            (checkout / "other.py").write_text("mine too\n")
+            (checkout / "untracked.txt").write_text("keep\n")
+            (origin / "code.py").write_text("new\n")
+            self.git("commit", "-am", "release", cwd=origin)
+            with patch.object(updater, "ensure_git_safe_directory"), \
+                    patch.object(updater, "install_requirements") as install:
+                self.assertFalse(updater.do_update(str(checkout)))
+            install.assert_not_called()
+            self.assertEqual(self.git("rev-parse", "HEAD", cwd=checkout), before)
+            self.assertEqual([(checkout / n).read_text() for n in ("code.py", "other.py", "untracked.txt")],
+                             ["mine\n", "mine too\n", "keep\n"])
+            self.assertEqual(self.git("diff", "--name-only", "--diff-filter=U", cwd=checkout), "")
+            self.assertEqual(self.git("rev-parse", "refs/stash", cwd=checkout), stash)
+
+    def test_conflict_without_saved_changes_touches_nothing(self):
+        for stash in (None, "older"):
+            with self.subTest(stash=stash), patch.object(updater, "saved_changes", return_value=stash), \
+                    patch.object(updater.subprocess, "run") as run:
+                updater.undo_conflict("/tmp/repo/src", "abc123", "older")
+                run.assert_not_called()
+
     def test_failed_dependencies_go_back_to_the_previous_version(self):
         with tempfile.TemporaryDirectory() as directory:
             origin = Path(directory) / "origin"
@@ -146,6 +187,12 @@ class FileOwnerTests(unittest.TestCase):
                 updater.update_config_version("2", str(self.config.parent))
             self.assertEqual(self.config.stat().st_mode & 0o777, mode)
             self.assertEqual(self.config.read_text(), 'version = "2"\nqos = 1\n')
+
+    def test_only_the_version_setting_is_changed(self):
+        rest = '# old version = 1\nmy_version = "x"\ndef f():\n    version = 3\n'
+        self.config.write_text('version="1"\n' + rest)
+        updater.update_config_version("2", str(self.config.parent))
+        self.assertEqual(self.config.read_text(), 'version = "2"\n' + rest)
 
     def test_only_files_of_root_are_given_to_the_user(self):
         root_owned = {str(self.root / ".git" / "objects"), str(self.config)}
