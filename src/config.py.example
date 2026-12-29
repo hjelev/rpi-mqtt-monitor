@@ -185,6 +185,7 @@ uptime_seconds = False
 net_io = True
 
 # Check storage devices temperatures - experimental feature, disabled by default
+# SATA drives need the drivetemp kernel module (sudo modprobe drivetemp)
 drive_temps = False
 
 # SSD health via smartctl (needs smartmontools; enable through install.sh).
