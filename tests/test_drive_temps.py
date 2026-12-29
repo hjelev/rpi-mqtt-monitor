@@ -21,15 +21,17 @@ with patch.dict(sys.modules, {"config": config, "update": types.ModuleType("upda
 
 class DriveTempsTests(unittest.TestCase):
     def read(self, sensors):
-        """sensors: [(hwmon name, kernel device, temperature in °C), ...]"""
+        """sensors: [(hwmon name, kernel device, temperature in °C[, block device]), ...]"""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for i, (name, device, temp) in enumerate(sensors):
+            for i, (name, device, temp, *block) in enumerate(sensors):
                 hwmon = root / "devices" / device / f"hwmon{i}"
                 hwmon.mkdir(parents=True)
                 (hwmon / "name").write_text(name + "\n")
                 if temp is not None:
                     (hwmon / "temp1_input").write_text(f"{temp * 1000}\n")
+                for block_name in block:
+                    (hwmon.parent / "block" / block_name).mkdir(parents=True)
                 (hwmon / "device").symlink_to("..")
                 (root / f"hwmon{i}").symlink_to(hwmon)
             real_glob = glob.glob
@@ -52,6 +54,14 @@ class DriveTempsTests(unittest.TestCase):
     def test_device_name_is_safe_for_topics(self):
         self.assertEqual(self.read([("nvme", "0000:01:00.0", 40), ("nvme", "0000:02:00.0", 55)]),
                          {"0000_01_00_0": 40, "0000_02_00_0": 55})
+
+    def test_sata_drive_is_found(self):
+        self.assertEqual(self.read([("nvme", "nvme0", 40), ("drivetemp", "0:0:0:0", 35, "sda")]),
+                         {"nvme": 40, "drivetemp": 35})
+
+    def test_every_sata_drive_has_a_sensor(self):
+        self.assertEqual(self.read([("drivetemp", "0:0:0:0", 35, "sda"), ("drivetemp", "1:0:0:0", 38, "sdb")]),
+                         {"sda": 35, "sdb": 38})
 
 
 if __name__ == "__main__":

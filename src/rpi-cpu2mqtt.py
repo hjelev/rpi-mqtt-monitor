@@ -763,7 +763,7 @@ def check_all_drive_temps():
     hwmon_devices = glob.glob('/sys/class/hwmon/hwmon*')
     for hwmon in hwmon_devices:
         device_name = get_hwmon_device_name(hwmon)
-        if device_name and any(keyword in device_name.lower() for keyword in ['nvme', 'sd']):
+        if device_name and any(keyword in device_name.lower() for keyword in ['nvme', 'sd', 'drivetemp']):
             drives.append((device_name, hwmon))
 
     # Count before reading, so a drive keeps its name when another one cannot be read.
@@ -774,9 +774,11 @@ def check_all_drive_temps():
         if temp is None:
             continue
         # All NVMe drives share the hwmon name "nvme": with more than one, use the
-        # name of the device behind it (nvme0, nvme1).
+        # name of the device behind it (nvme0, nvme1). SATA drives share "drivetemp",
+        # and their name is in the block folder (sda, sdb).
         if names.count(name) > 1:
-            device = os.path.basename(os.path.realpath(os.path.join(hwmon, 'device')))
+            block = glob.glob(os.path.join(hwmon, 'device', 'block', '*'))
+            device = os.path.basename(block[0] if block else os.path.realpath(os.path.join(hwmon, 'device')))
             name = re.sub(r'[^a-zA-Z0-9_-]', '_', device)
         drive_temps[name] = temp
     return drive_temps
