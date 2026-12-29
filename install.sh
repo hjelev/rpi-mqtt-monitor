@@ -241,14 +241,14 @@ ensure_backend_tool() {
 }
 
 # Generic fallback: ddcutil over DDC/CI. Needs the i2c-dev module and i2c group
-# membership (mirrors the manual steps in the README).
+# membership (mirrors the manual steps in docs/configuration.html).
 setup_ddcutil() {
     print_info "No native backend detected — ddcutil (DDC/CI over i2c) is the fallback"
     ask "Install ddcutil and configure i2c access? [Y/n] "
     read yn
     printf "\n"
     case $yn in
-        [Nn]*) print_yellow "Skipped — see the README ddcutil section for manual setup."
+        [Nn]*) print_yellow "Skipped — for manual setup see https://masoko.net/rpi-mqtt-monitor/configuration.html#display-control"
                return ;;
     esac
     sudo apt-get update && sudo apt-get install -y ddcutil

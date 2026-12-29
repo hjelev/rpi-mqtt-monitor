@@ -51,7 +51,22 @@
         message topic in Home Assistant, set <code>hass_status_topic</code> to match.</p>
       <p>Home Assistant requires a broker that supports MQTT 5, such as Mosquitto 1.6 or newer.</p>
 
-      <h2>Home Assistant API</h2>
+      <h2 id="mqtt-or-api">MQTT or Home Assistant API</h2>
+      <p>Use MQTT if you can. API mode is for setups without a broker and only sends readings.</p>
+      <table>
+        <thead><tr><th></th><th>MQTT</th><th>Home Assistant API</th></tr></thead>
+        <tbody>
+          <tr><td>Needs</td><td>An MQTT broker</td><td>A Home Assistant URL and long-lived token</td></tr>
+          <tr><td>Sensors created automatically</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Grouped under one device</td><td>Yes</td><td>No</td></tr>
+          <tr><td>After a Home Assistant restart</td><td>Sensors return within seconds (service) or at the next run (cron)</td><td>Sensors return with the next reading</td></tr>
+          <tr><td>When the monitored machine goes offline</td><td>Sensors become unavailable (service) or expire (cron)</td><td>Last values stay</td></tr>
+          <tr><td>Buttons: restart, shutdown, display, sessions, custom scripts</td><td>Yes, with the service</td><td>No</td></tr>
+          <tr><td>Sleep state, RFID tag scans, script and APT update sensors</td><td>Yes, with the service</td><td>No</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="api">Home Assistant API</h2>
       <p>API mode sends readings over HTTP to Home Assistant. Create a long-lived access token
         from your Home Assistant user profile and configure the reachable base URL and token in
         <code>src/config.py</code>:</p>
@@ -77,33 +92,48 @@ hass_token = "YOUR_LONG_LIVED_ACCESS_TOKEN"</code></pre>
       <p>See the <a href="https://developers.home-assistant.io/docs/api/rest/">Home Assistant REST API
         documentation</a> for authentication and endpoint details.</p>
 
-      <h2>Suspend and hibernate</h2>
+      <h2 id="suspend">Suspend and hibernate</h2>
       <p>Set <code>suspend_button = True</code> and/or <code>hibernate_button = True</code> to add
         <strong>System Suspend</strong> and <strong>System Hibernate</strong> buttons next to Restart
         and Shutdown. They run <code>systemctl suspend</code> / <code>systemctl hibernate</code> and
         need the systemd service (<code>--service</code>) and MQTT. Suspend keeps your session in RAM
         and resumes in seconds; hibernate saves it to disk and powers off, which needs swap at least
-        as large as RAM and hibernation set up in the OS. Wake the machine with Wake on LAN or its
+        as large as RAM and hibernation set up in the OS. This command should print <code>"yes"</code>:</p>
+      <pre><code>busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate</code></pre>
+      <p>Wake the machine with Wake on LAN or its
         power button, and enable <code>sleep_state</code> to see when it is asleep.</p>
 
-      <h2>Logged-in users and session control</h2>
+      <h2 id="sessions">Logged-in users and session control</h2>
       <p>Set <code>user_sessions = True</code> to add a <strong>Logged-in Users</strong> sensor. Its
-        state is the number of user sessions (from systemd-logind, else utmp); its attributes list
-        each session's <code>id</code>, <code>user</code>, <code>kind</code> (<code>desktop</code>,
-        <code>remote</code> or <code>console</code>), <code>remote_host</code>, <code>tty</code>,
-        <code>locked</code> and <code>since</code>.</p>
-      <p>Set <code>session_control = True</code> to add <strong>Lock Sessions</strong>,
-        <strong>Log Out Remote Sessions</strong> (SSH) and <strong>Log Out All Sessions</strong>
-        buttons. To act on one session, publish <code>lock_session:&lt;id&gt;</code> or
-        <code>logout_session:&lt;id&gt;</code> to the command topic. Needs the systemd service and
-        MQTT; locking and logging out other users need root or passwordless <code>sudo</code> for
-        <code>loginctl</code>. Logging out a desktop session loses its unsaved work.</p>
+        state is the number of user sessions, read from systemd-logind (<code>loginctl</code>), or from
+        utmp on systems without it. Its attributes list the user names and each session:
+        <code>id</code>, <code>user</code>, <code>kind</code> (<code>desktop</code>,
+        <code>remote</code> for SSH and other remote logins, or <code>console</code>),
+        <code>remote_host</code>, <code>tty</code>, <code>locked</code> and <code>since</code> (login
+        time). Background sessions, like the systemd user manager and the display manager's login
+        screen, are not counted.</p>
+      <p>Set <code>session_control = True</code> to add three buttons:</p>
+      <table>
+        <thead><tr><th>Button</th><th>Does</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Lock Sessions</strong></td><td>Locks every session (<code>loginctl lock-sessions</code>)</td></tr>
+          <tr><td><strong>Log Out Remote Sessions</strong></td><td>Ends every remote (SSH) session</td></tr>
+          <tr><td><strong>Log Out All Sessions</strong></td><td>Ends every user session, desktop ones included: unsaved work in them is lost</td></tr>
+        </tbody>
+      </table>
+      <p>To act on one session, publish <code>lock_session:&lt;id&gt;</code> or
+        <code>logout_session:&lt;id&gt;</code> to the command topic
+        (<code>&lt;discovery_prefix&gt;/update/&lt;host&gt;/command</code>), with an <code>id</code> from
+        the sensor's attributes. Ids are checked against the live session list.</p>
+      <p>Session control needs the systemd service (<code>--service</code>) and MQTT. Locking, and
+        logging out other users, need root. The installer runs the service as root; if you changed
+        that, give its user passwordless <code>sudo</code> for <code>loginctl</code>.</p>
 
-      <h2>Wake on LAN</h2>
+      <h2 id="wake-on-lan">Wake on LAN</h2>
       <p>Run <code>rpi-mqtt-monitor --hass_wake</code> to print the YAML snippet for a Home Assistant
         Wake-on-LAN switch preconfigured with your device's MAC address and IP.</p>
 
-      <h2>Sleep / wake state</h2>
+      <h2 id="sleep-state">Sleep / wake state</h2>
       <p>For machines that suspend and resume, set <code>sleep_state = True</code> (or answer yes in
         <code>install.sh</code>). The service watches systemd-logind over D-Bus and publishes a
         <strong>Sleep State</strong> sensor to <code>&lt;prefix&gt;/&lt;host&gt;/sleep_state</code>:</p>

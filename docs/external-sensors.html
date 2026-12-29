@@ -44,8 +44,20 @@
     ["ext2",    "sht21",   0,              [-300, 0]],
     ["Door",    "mfrc522", 0,              None],
 ]</code></pre>
+      <p>Each entry is a name, a type, an ID or address, and a placeholder that the reading replaces.
+        A sensor that can't be read has no value.</p>
 
-      <h2>RFID reader (MFRC522 / RC522)</h2>
+      <h2 id="ds18b20">DS18B20 (temperature)</h2>
+      <p>Enable 1-Wire (<code>sudo raspi-config</code> → Interface Options → 1-Wire). The third field is
+        the sensor's ID without the <code>28-</code> in front; list the connected ones with
+        <code>ls /sys/bus/w1/devices</code>. With a single sensor you can set <code>0</code> and it is
+        found automatically.</p>
+
+      <h2 id="sht21">SHT21 (temperature and humidity)</h2>
+      <p>Enable I²C (<code>sudo raspi-config</code> → Interface Options → I2C) and connect the sensor to
+        bus 1. The ID isn't used, so set it to <code>0</code>.</p>
+
+      <h2 id="rfid">RFID reader (MFRC522 / RC522)</h2>
       <p>Tags scanned on an RC522 module are sent to Home Assistant as MQTT <strong>tag scanner</strong>
         events: they appear under <em>Settings → Tags</em> and can trigger <em>Tag scanned</em>
         automations. A <strong>Last RFID Tag</strong> sensor holds the UID of the last tag (uppercase
@@ -62,7 +74,7 @@
           to check the reader is detected.</li>
       </ul>
 
-      <h2>INA219 (UPS current / voltage)</h2>
+      <h2 id="ina219">INA219 (UPS current / voltage)</h2>
       <p>An INA219 on I²C — for example on a Waveshare UPS Module 3S — reports voltage, current
         and power. Set <code>battery_cells</code> to also get battery percent and a charging sensor.
         Enable I²C (<code>sudo raspi-config</code> → Interface Options → I2C) and find the address
@@ -82,9 +94,6 @@
         </tbody>
       </table>
       <p>Battery percent is estimated from pack voltage, so it reads high while charging.</p>
-
-      <p>Full setup guide:
-        <a href="https://github.com/hjelev/rpi-mqtt-monitor/wiki/External-Sensors" target="_blank" rel="noopener">External Sensors wiki</a>.</p>
 
       <h2>Feature Requests</h2>
       <p>Open an

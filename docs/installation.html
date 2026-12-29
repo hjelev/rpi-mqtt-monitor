@@ -36,7 +36,16 @@
     <main class="content">
       <h1>Installation</h1>
 
-      <h2>Automated</h2>
+      <h2 id="requirements">Requirements</h2>
+      <ul>
+        <li>Raspberry Pi OS, Debian, Ubuntu or another Debian-based system (the installer uses <code>apt</code>)</li>
+        <li>Python 3.7 or newer and a user with <code>sudo</code> rights</li>
+        <li>An MQTT broker connected to Home Assistant's MQTT integration (recommended), or a Home
+          Assistant URL and a long-lived access token.
+          <a href="home-assistant.html#mqtt-or-api">Compare the two</a>.</li>
+      </ul>
+
+      <h2 id="automated">Automated</h2>
       <div class="codeblock wrap">
         <pre><code>bash &lt;(curl -s https://raw.githubusercontent.com/hjelev/rpi-mqtt-monitor/master/remote_install.sh)</code></pre>
       </div>
@@ -45,13 +54,15 @@
       <ul>
         <li>Install missing dependencies (<code>git</code>, <code>python3</code>, <code>pip</code>, <code>paho-mqtt</code>, <code>requests</code>, <code>psutil</code>, <code>jeepney</code>)</li>
         <li>Create a Python virtual environment (<code>rpi_mon_env</code>)</li>
-        <li>Prompt you to configure MQTT host and credentials in <code>config.py</code></li>
+        <li>Ask for your MQTT or Home Assistant API settings and save them in <code>src/config.py</code></li>
+        <li>Offer optional sensors for the hardware it finds, such as GPUs and SSDs</li>
         <li>Set up a systemd service or cron job</li>
       </ul>
 
       <blockquote>
-        <p>Running as a <strong>service</strong> is recommended — it enables the restart, shutdown,
-          and display control buttons in Home Assistant.</p>
+        <p><strong>Service or cron?</strong> Choose the <strong>service</strong>: the buttons in Home
+          Assistant, the sleep state sensor and the update notifications need it. The installer runs
+          the service as <strong>root</strong>, which restart, shutdown and some sensors rely on.</p>
       </blockquote>
 
       <h3>Automated Installation Preview</h3>
@@ -61,13 +72,70 @@
         </a>
       </p>
 
-      <h2>Manual</h2>
-      <p>See the
-        <a href="https://github.com/hjelev/rpi-mqtt-monitor/wiki/Manual-Installation" target="_blank" rel="noopener">Manual Installation wiki page</a>
-        for step-by-step instructions including service and cron configuration.</p>
+      <h2 id="manual">Manual</h2>
+      <p>These are the steps the installer runs for you. On other distributions, install
+        <code>git</code> and Python 3 with <code>venv</code> support from your package manager in step 1.</p>
 
-      <h2>Uninstallation</h2>
+      <h3>1. Download and install</h3>
+      <pre><code>sudo apt install git python3 python3-venv
+git clone https://github.com/hjelev/rpi-mqtt-monitor.git
+cd rpi-mqtt-monitor
+python3 -m venv rpi_mon_env
+rpi_mon_env/bin/pip install -r requirements.txt</code></pre>
+      <p>Run the commands in the next steps from this folder too.</p>
+
+      <h3>2. Configure</h3>
+      <pre><code>cp src/config.py.example src/config.py
+sed -i "s/^version = .*/version = '$(git describe --tags --abbrev=0)'/" src/config.py</code></pre>
+      <p>The second command stores the installed version, so that you are only told about newer ones.
+        Then edit <code>src/config.py</code>:</p>
+      <ul>
+        <li><strong>MQTT:</strong> set <code>mqtt_host</code>, <code>mqtt_user</code>,
+          <code>mqtt_password</code> and <code>mqtt_port</code></li>
+        <li><strong>Home Assistant API:</strong> set <code>hass_host</code> and <code>hass_token</code></li>
+        <li><strong>Display control on X11:</strong> set <code>os_user</code> to the desktop user</li>
+      </ul>
+      <p>See <a href="configuration.html">Configuration</a> for the other settings.</p>
+
+      <h3>3. Test</h3>
+      <pre><code>rpi_mon_env/bin/python src/rpi-cpu2mqtt.py --display</code></pre>
+      <p>This prints one set of readings and publishes it. Add <code>--hass_api</code> if you use the
+        Home Assistant API.</p>
+
+      <h3>4. Run it as a service</h3>
+      <pre><code>sed -e "s|/home/username/git/rpi-mqtt-monitor|$PWD|g" \
+    -e "s|/home/username|$HOME|" \
+    -e "s|YOUR_USER|root|" \
+    rpi-mqtt-monitor.service | sudo tee /etc/systemd/system/rpi-mqtt-monitor.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now rpi-mqtt-monitor</code></pre>
+      <p>For the Home Assistant API, add <code>--hass_api</code> to the end of the
+        <code>ExecStart</code> line before starting the service.</p>
+
+      <h3>Or run it with cron</h3>
+      <p>Run <code>crontab -e</code> and add a line like this, with the path to your folder:</p>
+      <pre><code>*/2 * * * * cd /home/pi/rpi-mqtt-monitor; rpi_mon_env/bin/python src/rpi-cpu2mqtt.py</code></pre>
+      <p>If you change the interval, set <code>service_sleep_time</code> in <code>src/config.py</code> to
+        the same time in seconds. Otherwise sensors can expire between runs.</p>
+
+      <h3>5. Add the command (optional)</h3>
+      <p>This creates the <code>rpi-mqtt-monitor</code> command used in the rest of the documentation:</p>
+      <pre><code>printf '#!/bin/sh\nexec "%s/rpi_mon_env/bin/python" "%s/src/rpi-cpu2mqtt.py" "$@"\n' "$PWD" "$PWD" \
+    | sudo tee /usr/local/bin/rpi-mqtt-monitor
+sudo chmod +x /usr/local/bin/rpi-mqtt-monitor</code></pre>
+
+      <h2 id="updating">Updating</h2>
+      <p>When a new version is out, the device's update entity in Home Assistant shows an install
+        button. The service restarts by itself afterwards. From the command line:</p>
+      <pre><code>rpi-mqtt-monitor --update
+sudo systemctl restart rpi-mqtt-monitor   # only if you run it as a service</code></pre>
+      <p>Your settings are kept, and new ones are added to <code>config.py</code> with their defaults.
+        If an update fails, the previous version stays in place.</p>
+
+      <h2 id="uninstallation">Uninstallation</h2>
       <pre><code>rpi-mqtt-monitor --uninstall</code></pre>
+      <p>This removes the service or cron job, the <code>rpi-mqtt-monitor</code> command and the
+        installation folder, including <code>config.py</code>.</p>
     </main>
   </div>
 

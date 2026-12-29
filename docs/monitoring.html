@@ -62,6 +62,10 @@
           <tr><td>Local IPv6 address</td><td><code>local_ipv6</code></td><td>disabled</td></tr>
           <tr><td>External IPv4 address</td><td><code>external_ipv4</code></td><td>disabled</td></tr>
           <tr><td>External IPv6 address</td><td><code>external_ipv6</code></td><td>disabled</td></tr>
+          <tr><td>APC UPS status (needs <code>apcupsd</code>)</td><td><code>ups_status</code></td><td>disabled</td></tr>
+          <tr><td>APC UPS battery charge (%)</td><td><code>ups_bcharge</code></td><td>disabled</td></tr>
+          <tr><td>APC UPS runtime remaining (min)</td><td><code>ups_timeleft</code></td><td>disabled</td></tr>
+          <tr><td>Logged-in users</td><td><code>user_sessions</code></td><td>disabled</td></tr>
           <tr><td>RPi 5 fan speed</td><td><code>rpi5_fan_speed</code></td><td>disabled</td></tr>
           <tr><td>RPi power/throttle status</td><td><code>rpi_power_status</code></td><td>disabled</td></tr>
           <tr><td>HDD/SSD temperature</td><td><code>drive_temps</code></td><td>disabled</td></tr>
@@ -88,6 +92,13 @@
           <tr><td>External sensors</td><td><code>ext_sensors</code></td><td>disabled</td></tr>
         </tbody>
       </table>
+
+      <h2 id="notes">Notes</h2>
+
+      <blockquote>
+        <p><strong>Update sensors.</strong> <code>git_update</code> and <code>apt_updates</code> need
+          the systemd service and MQTT.</p>
+      </blockquote>
 
       <blockquote>
         <p><strong>GPU sensors.</strong> The installer autodetects your GPU vendor and enables the

@@ -1,17 +1,65 @@
 # <img src="./images/logo_small.png" alt="" height="40" align="left" hspace="10" /> Raspberry Pi MQTT Monitor
 
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/hjelev/rpi-mqtt-monitor)](https://github.com/hjelev/rpi-mqtt-monitor/releases)
-[![GitHub repo size](https://img.shields.io/github/repo-size/hjelev/rpi-mqtt-monitor)](https://github.com/hjelev/rpi-mqtt-monitor)
+[![License](https://img.shields.io/github/license/hjelev/rpi-mqtt-monitor)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/hjelev/rpi-mqtt-monitor)](https://github.com/hjelev/rpi-mqtt-monitor/stargazers)
 [![GitHub issues](https://img.shields.io/github/issues/hjelev/rpi-mqtt-monitor)](https://github.com/hjelev/rpi-mqtt-monitor/issues)
 [![GitHub closed issues](https://img.shields.io/github/issues-closed/hjelev/rpi-mqtt-monitor)](https://github.com/hjelev/rpi-mqtt-monitor/issues?q=is%3Aissue+is%3Aclosed)
-[![GitHub language count](https://img.shields.io/github/languages/count/hjelev/rpi-mqtt-monitor)](https://github.com/hjelev/rpi-mqtt-monitor)
-[![GitHub top language](https://img.shields.io/github/languages/top/hjelev/rpi-mqtt-monitor)](https://github.com/hjelev/rpi-mqtt-monitor)
-
-<p align="center">
-  <img src="./images/rpi-mqtt-monitor-min.png" alt="Raspberry Pi MQTT Monitor" />
-</p>
 
 The easiest way to monitor your Raspberry Pi or Linux system health in [Home Assistant](https://www.home-assistant.io/) — up and running in minutes with zero manual HA configuration.
+
+<p align="center">
+  <img src="./images/hass-view.png" alt="A monitored machine in Home Assistant: device info, control buttons and sensors" />
+</p>
+
+**[Documentation](https://masoko.net/rpi-mqtt-monitor/)** · **[Changelog](CHANGELOG.md)** · **[Issues](https://github.com/hjelev/rpi-mqtt-monitor/issues)**
+
+## Table of Contents
+
+- [Installation](#installation)
+- [Features](#features)
+- [What Gets Monitored](#what-gets-monitored)
+- [MQTT or Home Assistant API](#mqtt-or-home-assistant-api)
+- [Configuration](#configuration)
+- [Home Assistant Integration](#home-assistant-integration)
+- [External Sensors](#external-sensors)
+- [CLI Reference](#cli-reference)
+- [Updating](#updating)
+- [Uninstallation](#uninstallation)
+- [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Installation
+
+### Requirements
+
+- Raspberry Pi OS, Debian, Ubuntu or another Debian-based system (the installer uses `apt`)
+- Python 3.7 or newer and a user with `sudo` rights
+- One of:
+  - an MQTT broker, such as Mosquitto, connected to Home Assistant's MQTT integration (recommended)
+  - a Home Assistant URL and a long-lived access token — see [MQTT or Home Assistant API](#mqtt-or-home-assistant-api)
+
+### Automated
+
+```bash
+bash <(curl -s https://raw.githubusercontent.com/hjelev/rpi-mqtt-monitor/master/remote_install.sh)
+```
+
+The installer will:
+- Install missing dependencies (`git`, `python3`, `pip`, `paho-mqtt`, `requests`, `psutil`, `jeepney`)
+- Create a Python virtual environment (`rpi_mon_env`)
+- Ask for your MQTT or Home Assistant API settings and save them in `src/config.py`
+- Offer optional sensors for the hardware it finds, such as GPUs and SSDs
+- Set up a systemd service or cron job
+
+[Watch a recording of the installation](https://asciinema.org/a/726rhsITLusB88xL4VGPdU2sJ).
+
+> **Service or cron?** Choose the **service**: the buttons in Home Assistant, the sleep state sensor and the update notifications need it. The installer runs the service as **root**, which restart, shutdown and some sensors rely on.
+
+### Manual
+
+On other distributions, or to see each step, follow the [manual installation guide](https://masoko.net/rpi-mqtt-monitor/installation.html#manual).
 
 ## Features
 
@@ -28,105 +76,229 @@ The easiest way to monitor your Raspberry Pi or Linux system health in [Home Ass
 
 ## What Gets Monitored
 
-| Metric | Config key | Default |
+Turn each metric on or off in `src/config.py` or with `rpi-mqtt-monitor --config`. Metrics in **bold** are on by default.
+
+| Group | Metric | Config key |
 |---|---|---|
-| CPU load | `cpu_load` | enabled |
-| CPU temperature | `cpu_temp` | enabled |
-| Used disk space | `used_space` | enabled |
-| Used disk space on extra paths/drives | `used_space_paths` | disabled |
-| Free space and total size (GiB) of each monitored disk | `used_space_details` | disabled |
-| Memory usage | `memory` | enabled |
-| Uptime (timestamp) | `uptime` | enabled |
-| Uptime (seconds) | `uptime_seconds` | disabled |
-| Network data sent/received | `net_io` | enabled |
-| LAN throughput to other hosts (iperf3, Mbit/s) | `iperf3_targets` | disabled |
-| Swap usage | `swap` | disabled |
-| CPU clock speed | `sys_clock_speed` | disabled |
-| CPU voltage | `voltage` | disabled |
-| WiFi signal quality (%) | `wifi_signal` | disabled |
-| WiFi signal strength (dBm) | `wifi_signal_dbm` | disabled |
-| Local IPv4 address | `local_ipv4` | disabled |
-| Local IPv6 address | `local_ipv6` | disabled |
-| External IPv4 address | `external_ipv4` | disabled |
-| External IPv6 address | `external_ipv6` | disabled |
-| RPi 5 fan speed | `rpi5_fan_speed` | disabled |
-| RPi power/throttle status | `rpi_power_status` | disabled |
-| HDD/SSD temperature | `drive_temps` | disabled |
-| SSD SMART status | `ssd_health` | disabled |
-| SSD wear / life used (%) | `ssd_health` | disabled |
-| SSD power-on hours | `ssd_health` | disabled |
-| SSD data written (TB) | `ssd_health` | disabled |
-| APT updates available | `apt_updates` | disabled |
-| Intel GPU render busy (%) | `intel_gpu_render` | disabled |
-| Intel GPU video busy (%) | `intel_gpu_video` | disabled |
-| Intel GPU frequency (MHz) | `intel_gpu_freq` | disabled |
-| Intel GPU power (W) | `intel_gpu_power` | disabled |
-| NVIDIA GPU utilization (%) | `nvidia_gpu_util` | disabled |
-| NVIDIA GPU memory (%) | `nvidia_gpu_mem` | disabled |
-| NVIDIA GPU frequency (MHz) | `nvidia_gpu_freq` | disabled |
-| NVIDIA GPU power (W) | `nvidia_gpu_power` | disabled |
-| NVIDIA GPU temperature (°C) | `nvidia_gpu_temp` | disabled |
-| AMD GPU utilization (%) | `amd_gpu_util` | disabled |
-| AMD GPU memory (%) | `amd_gpu_mem` | disabled |
-| AMD GPU frequency (MHz) | `amd_gpu_freq` | disabled |
-| AMD GPU power (W) | `amd_gpu_power` | disabled |
-| AMD GPU temperature (°C) | `amd_gpu_temp` | disabled |
-| Script update available | `git_update` | enabled |
-| External sensors | `ext_sensors` | disabled |
+| **System** | **CPU load** | `cpu_load` |
+| | **CPU temperature** | `cpu_temp` |
+| | CPU clock speed | `sys_clock_speed` |
+| | CPU voltage | `voltage` |
+| | **Memory usage** | `memory` |
+| | Swap usage | `swap` |
+| | **Uptime** (timestamp) | `uptime` |
+| | Uptime (seconds) | `uptime_seconds` |
+| | Logged-in users | `user_sessions` |
+| **Storage** | **Used disk space** | `used_space` |
+| | Used disk space on extra paths/drives | `used_space_paths` |
+| | Free space and total size (GiB) of each monitored disk | `used_space_details` |
+| | HDD/SSD temperature | `drive_temps` |
+| | SSD health: SMART status, wear, power-on hours, data written | `ssd_health` |
+| **Network** | **Data sent/received** | `net_io` |
+| | WiFi signal quality (%) / strength (dBm) | `wifi_signal` / `wifi_signal_dbm` |
+| | Local IPv4 / IPv6 address | `local_ipv4` / `local_ipv6` |
+| | External IPv4 / IPv6 address | `external_ipv4` / `external_ipv6` |
+| | LAN throughput to other hosts (iperf3, Mbit/s) | `iperf3_targets` |
+| **Power** | APC UPS status, battery charge (%), runtime left (min) — needs `apcupsd` | `ups_status` / `ups_bcharge` / `ups_timeleft` |
+| **Raspberry Pi** | RPi 5 fan speed | `rpi5_fan_speed` |
+| | Power/throttle status | `rpi_power_status` |
+| **Updates** | **Script update available** | `git_update` |
+| | APT updates available | `apt_updates` |
+| **External** | [External sensors](#external-sensors) | `ext_sensors` |
 
-> **GPU sensors.** The installer autodetects your GPU vendor and enables the matching sensors.
-> - **Intel** uses `intel-gpu-tools` (`intel_gpu_top`); it requires root, so values only populate when running as the systemd service.
-> - **NVIDIA** uses the native `pynvml` library (`nvidia-ml-py`) and the NVIDIA driver — no root required.
-> - **AMD** reads `sysfs` (`/sys/class/drm`, in-kernel `amdgpu` driver) with no extra tools — no root required.
+<details>
+<summary><b>GPU metrics</b> (Intel, NVIDIA and AMD)</summary>
 
-> **CPU temperature.** The reading comes from a `psutil` sensor whose key varies by board. Set `cpu_thermal_zone` to the right key — run `rpi-mqtt-monitor --config`, select `cpu_thermal_zone`, and pick from the sensors detected live on your machine (e.g. `soc_thermal` on a Rock64). If the configured key is unknown, the first available sensor is used automatically.
+The installer autodetects your GPU vendor and offers to enable the matching sensors.
 
-> **CPU voltage.** On a Raspberry Pi this reads `vcgencmd measure_volts`. On other hosts (e.g. x86 / Ubuntu) it falls back to a `Vcore` reading from `hwmon` (lm-sensors), which requires a supported Super-I/O driver — install `lm-sensors` and run `sensors-detect`; if `sensors` then shows a `Vcore` line it is picked up automatically. Many x86 boxes (especially no-name mini-PCs) have no Super-I/O voltage chip at all, so CPU voltage is simply unavailable there. In that case the sensor reports no value (rather than a misleading `0 V`); either disable `voltage` or set `use_availability = True` for an explicit "unavailable" state in Home Assistant.
+| Metric | Intel | NVIDIA | AMD |
+|---|---|---|---|
+| Utilization (%) | `intel_gpu_render`, `intel_gpu_video` | `nvidia_gpu_util` | `amd_gpu_util` |
+| Memory (%) | — | `nvidia_gpu_mem` | `amd_gpu_mem` |
+| Frequency (MHz) | `intel_gpu_freq` | `nvidia_gpu_freq` | `amd_gpu_freq` |
+| Power (W) | `intel_gpu_power` | `nvidia_gpu_power` | `amd_gpu_power` |
+| Temperature (°C) | — | `nvidia_gpu_temp` | `amd_gpu_temp` |
+| Needs | `intel-gpu-tools` and root | `nvidia-ml-py` and the NVIDIA driver | in-kernel `amdgpu` driver |
 
-> **SSD health.** The installer autodetects non-rotating drives (NVMe and SATA SSDs) and offers to install `smartmontools` and enable the `ssd_health` sensors. `smartctl` needs root, so values populate when running as the systemd service, or in cron mode via the passwordless sudoers entry the installer adds for `smartctl`. NVMe metrics come from the uniform SMART health log; SATA wear and data-written are read from the vendor attribute table and are best-effort (they vary by manufacturer).
+</details>
 
-## Table of Contents
+<details>
+<summary><b>Notes on SSD health, CPU temperature and CPU voltage</b></summary>
 
-- [Installation](#installation)
-  - [Automated](#automated)
-  - [Manual](https://github.com/hjelev/rpi-mqtt-monitor/wiki/Manual-Installation)
-- [Uninstallation](#uninstallation)
-- [CLI Reference](#cli-reference)
-- [Configuration](https://github.com/hjelev/rpi-mqtt-monitor/wiki/Configuration)
-  - [External Sensors](https://github.com/hjelev/rpi-mqtt-monitor/wiki/External-Sensors)
-- [Home Assistant Integration](#home-assistant-integration)
-- [How to Update](https://github.com/hjelev/rpi-mqtt-monitor/wiki/How-to-update)
-- [Feature Requests](#feature-requests)
+- **SSD health** needs `smartmontools` and root. The installer can set up both, for the service and for cron. Wear and data written are best-effort on SATA drives, because they vary by manufacturer.
+- **CPU temperature** uses the first available sensor if the one in `cpu_thermal_zone` isn't found. To pick another, run `rpi-mqtt-monitor --config` and select `cpu_thermal_zone`.
+- **CPU voltage** comes from `vcgencmd` on a Raspberry Pi and from `lm-sensors` elsewhere. Many x86 mini-PCs have no voltage sensor, so no value is reported there.
 
-## Installation
+More detail: [What Gets Monitored](https://masoko.net/rpi-mqtt-monitor/monitoring.html#notes).
 
-### Automated
+</details>
 
-```bash
-bash <(curl -s https://raw.githubusercontent.com/hjelev/rpi-mqtt-monitor/master/remote_install.sh)
+## MQTT or Home Assistant API
+
+Use MQTT if you can. API mode is for setups without a broker and only sends readings.
+
+| | MQTT | Home Assistant API |
+|---|---|---|
+| Needs | An MQTT broker | A Home Assistant URL and long-lived token |
+| Sensors created automatically | Yes | Yes |
+| Grouped under one device | Yes | No |
+| After a Home Assistant restart | Sensors return within seconds (service) or at the next run (cron) | Sensors return with the next reading |
+| When the monitored machine goes offline | Sensors become unavailable (service) or expire (cron) | Last values stay |
+| Buttons: restart, shutdown, display, sessions, custom scripts | Yes, with the service | No |
+| Sleep state, RFID tag scans, script and APT update sensors | Yes, with the service | No |
+
+## Configuration
+
+All options live in `src/config.py`. Edit the file, or run `rpi-mqtt-monitor --config` for a terminal UI that explains each setting and shows its default. If you run the service, restart it to apply changes: `sudo systemctl restart rpi-mqtt-monitor`.
+
+<p align="center">
+  <img src="./images/configurator.png" alt="Interactive TUI configurator" />
+</p>
+
+Use **↑/↓** to move, **Enter** to edit, **Esc** to cancel an edit, **s** to save and **q** to quit. Comments and formatting in `config.py` are kept. Lists and the output function are read-only here; edit them in the file.
+
+### Key settings
+
+| Setting | Description |
+|---|---|
+| **Connection** | |
+| `mqtt_host` / `mqtt_port` | MQTT broker address and port (default `1883`, `8883` for TLS) |
+| `mqtt_user` / `mqtt_password` | MQTT credentials |
+| `mqtt_tls` | Enable TLS/SSL for the MQTT connection |
+| `mqtt_tls_ca_certs` / `mqtt_tls_insecure` | Optional CA file for a self-signed broker cert, or skip cert verification |
+| `mqtt_websockets` / `mqtt_websocket_path` | Connect over MQTT-over-WebSockets (ports ~9001/8084) and its URL path |
+| `hass_host` / `hass_token` | Home Assistant API URL and long-lived token |
+| **Messages** | |
+| `mqtt_discovery_prefix` | HA discovery prefix (default `homeassistant`) |
+| `mqtt_topic_prefix` | Topic prefix (default `rpi-MQTT-monitor`) |
+| `mqtt_uns_structure` | Optional UNS prefix prepended to all topics |
+| `discovery_messages` | Publish HA auto-discovery config messages |
+| `hass_status_topic` | Topic of HA's birth message (default `homeassistant/status`). The service resends discovery messages when HA restarts; `""` disables this |
+| `group_messages` | Send all values as a single CSV message (disables discovery) |
+| `retain` / `qos` | MQTT retain flag and QoS level (`0`, `1`, or `2`) |
+| `language` | Language of the sensor names: `en`, `de`, `fr`, `bg` |
+| `ha_device_name` | Override hostname as the HA device name |
+| **Timing and availability** | |
+| `service_sleep_time` | Seconds between readings when running as a service (default `120`) |
+| `expire_after_time` | Seconds without a new reading before HA marks a sensor unavailable (default 3 × `service_sleep_time`) |
+| `update_check_interval` | Seconds between update checks (default `3600`) |
+| `random_delay` | Optional delay in seconds before each publish, to spread the load when many hosts run at the same time |
+| `use_availability` | Mark sensors unavailable in HA on read failure |
+| **Sensors** | |
+| `used_space_path` | Main disk path to monitor (default `/`) |
+| `cpu_thermal_zone` | Sensor used for the CPU temperature |
+| `iperf3_targets` | Hosts to measure [LAN throughput](#lan-throughput-iperf3) to |
+| `iperf3_interval` / `iperf3_duration` | Seconds between iperf3 tests (default `3600`) and length of each test (default `5`) |
+| `user_sessions` | Add a [Logged-in Users](#logged-in-users-and-session-control) sensor |
+| `sleep_state` | Publish an `awake` / `sleeping` [sensor](#sleep--wake-state) on suspend/resume |
+| **Controls** (service + MQTT) | |
+| `restart_button` / `shutdown_button` | Add restart / shutdown buttons to HA |
+| `suspend_button` / `hibernate_button` | Add [suspend / hibernate](#suspend-hibernate-and-wake-on-lan) buttons to HA |
+| `session_control` | Add lock / log out [session buttons](#logged-in-users-and-session-control) to HA |
+| `display_control` | Add [display on/off](#display-control) buttons and a display state sensor to HA |
+| `update` | Allow updating the script from HA |
+| `custom_scripts` / `custom_script_timeout` | Add buttons that run [your own scripts](#custom-scripts), and the most seconds one may run (default `300`) |
+| **File output** | |
+| `output_filename` / `output_mode` | Also write values to a local file, overwriting (`w`) or appending (`a`). `get_content_outputfile()` in `config.py` sets the content |
+
+Every setting is explained in [`src/config.py.example`](src/config.py.example).
+
+### Custom scripts
+
+Each entry adds a button to Home Assistant that runs a program on the monitored machine:
+
+```python
+custom_scripts = [
+    # path, icon, unique id
+    ["/home/pi/scripts/backup.sh", "mdi:backup-restore", "run_backup"],
+]
 ```
 
-The installer will:
-- Install missing dependencies (`git`, `python3`, `pip`, `paho-mqtt`, `requests`, `psutil`, `jeepney`)
-- Create a Python virtual environment (`rpi_mon_env`)
-- Prompt you to configure MQTT host and credentials in `config.py`
-- Set up a systemd service or cron job
+This one adds a **Run Backup** button. The file must be executable and start with a shebang such as `#!/bin/bash`. It is run directly, without a shell, as the user the service runs as (**root** by default), so make sure other users can't edit it.
 
-> Running as a **service** is recommended — it enables the restart, shutdown, and display control buttons in Home Assistant.
+### Display control
 
-### Automated Installation Preview
+Set `display_control = True` to add **Monitor On** / **Monitor Off** buttons and a **Display** sensor that shows whether the screen is on. It works on X11, wlroots Wayland and the Raspberry Pi. GNOME and other Wayland desktops use `ddcutil`, which the installer can set up.
 
-[![asciicast](https://asciinema.org/a/726rhsITLusB88xL4VGPdU2sJ.png)](https://asciinema.org/a/726rhsITLusB88xL4VGPdU2sJ)
+See [display control](https://masoko.net/rpi-mqtt-monitor/configuration.html#display-control) for the backends, the manual `ddcutil` setup and custom commands.
 
-### Manual
+### LAN throughput (iperf3)
 
-See the [Manual Installation wiki page](https://github.com/hjelev/rpi-mqtt-monitor/wiki/Manual-Installation) for step-by-step instructions including service and cron configuration.
+Measure network speed from the monitored machine to other hosts, by default once an hour. Each target needs an [iperf3](https://iperf.fr/) server (`iperf3 -s`):
 
-## Uninstallation
-
-```bash
-rpi-mqtt-monitor --uninstall
+```python
+iperf3_targets = [
+    {'name': 'HA', 'host': '192.168.1.10'},
+]
 ```
+
+See [LAN throughput](https://masoko.net/rpi-mqtt-monitor/configuration.html#iperf3) for the test direction, ports and intervals.
+
+## Home Assistant Integration
+
+With MQTT and `discovery_messages = True` (the default), a device with all readings and controls appears in Home Assistant automatically — no `configuration.yaml` edits required. Just add it to a dashboard:
+
+<p align="center">
+  <img src="./images/hass-dashboard.png" alt="Home Assistant dashboard" />
+</p>
+
+### Home Assistant API
+
+1. Open your Home Assistant user profile, find **Long-Lived Access Tokens**, and create a token for this monitor. Copy it when it is shown.
+2. Set these values in `src/config.py`:
+
+   ```python
+   hass_host = "http://homeassistant.local:8123"
+   hass_token = "YOUR_LONG_LIVED_ACCESS_TOKEN"
+   ```
+
+   Use the base URL that opens Home Assistant directly, including its port when required. HTTPS certificates must be trusted by the monitored machine. Keep the token private and restrict access to `config.py`.
+3. Test a single publish from the monitored machine. It returns a nonzero exit status if it fails:
+
+   ```bash
+   rpi-mqtt-monitor --hass_api
+   ```
+
+4. Find the readings under **Tools → States** (called **Developer Tools → States** on older Home Assistant versions), for example `sensor.my_pi_cpu_load`.
+
+For continuous publishing, run `rpi-mqtt-monitor --service --hass_api`; the installer configures this when you choose the API. If publishing fails, see [Home Assistant API errors](#home-assistant-api-errors).
+
+### Suspend, hibernate and Wake on LAN
+
+Set `suspend_button = True` and/or `hibernate_button = True` to add **System Suspend** and **System Hibernate** buttons. Suspend keeps your session in RAM and resumes in seconds. Hibernate saves it to disk and powers off, which needs swap at least as large as RAM and [hibernation set up in the OS](https://masoko.net/rpi-mqtt-monitor/home-assistant.html#suspend).
+
+To wake the machine from Home Assistant, run `rpi-mqtt-monitor --hass_wake`. It prints the YAML for a Wake-on-LAN switch with your device's MAC address and IP.
+
+### Sleep / wake state
+
+For machines that suspend and resume, set `sleep_state = True`. The **Sleep State** sensor changes to `sleeping` just before the machine suspends and to `awake` right after it resumes, followed by fresh readings. It needs the service, MQTT and systemd. [How it works](https://masoko.net/rpi-mqtt-monitor/home-assistant.html#sleep-state).
+
+### Logged-in users and session control
+
+- `user_sessions = True` adds a **Logged-in Users** sensor: the number of desktop, SSH and console sessions, with the details of each as attributes.
+- `session_control = True` adds **Lock Sessions**, **Log Out Remote Sessions** and **Log Out All Sessions** buttons. Logging out a desktop session loses its unsaved work.
+
+Automations can also lock or log out a single session: see [session control](https://masoko.net/rpi-mqtt-monitor/home-assistant.html#sessions).
+
+## External Sensors
+
+Set `ext_sensors` in `config.py`. Each entry is a name, a type, an ID or address, and a placeholder that the reading replaces:
+
+```python
+ext_sensors = [
+    ["Housing", "ds18b20", "0014531448ff", -300],
+    ["ext2",    "sht21",   0,              [-300, 0]],
+    ["Door",    "mfrc522", 0,              None],
+    ["UPS",     "ina219",  0x41,           None, {"shunt_ohms": 0.01, "battery_cells": 3}],
+]
+```
+
+| Type | Reads | Setup |
+|---|---|---|
+| `ds18b20` | Temperature (1-Wire) | [Sensor ID](https://masoko.net/rpi-mqtt-monitor/external-sensors.html#ds18b20), or `0` if there is only one |
+| `sht21` | Temperature and humidity (I²C) | ID isn't used, set `0` |
+| `mfrc522` | RFID tags (SPI), sent to Home Assistant as tag scans | [Wiring and setup](https://masoko.net/rpi-mqtt-monitor/external-sensors.html#rfid) |
+| `ina219` | Voltage, current, power and battery percent (I²C), e.g. on UPS boards | [Options](https://masoko.net/rpi-mqtt-monitor/external-sensors.html#ina219) |
 
 ## CLI Reference
 
@@ -148,234 +320,56 @@ options:
   --uninstall      uninstall rpi-mqtt-monitor and remove all related files
 ```
 
-### Interactive configurator
+## Updating
 
-Run `rpi-mqtt-monitor --config` to open a terminal UI for editing `config.py`. Move
-through the settings with the **↑/↓** arrows; each setting shows its description and
-default value. Press **Enter** to edit the selected value — booleans toggle, while numbers
-and strings open an inline editor pre-filled with the current value (**Esc** cancels an
-edit). Press **s** to save and **q** to quit. Comments, ordering, formatting and the
-existing quote style in `config.py` are preserved; complex settings (lists and the output
-function) are shown read-only with a note to edit them directly in the file.
+- **From Home Assistant:** when a new version is out, the device's update entity shows an install button. The service restarts by itself afterwards.
+- **From the command line:**
 
-<p align="center">
-  <img src="./images/configurator.png" alt="Interactive TUI configurator" />
-</p>
+  ```bash
+  rpi-mqtt-monitor --update
+  sudo systemctl restart rpi-mqtt-monitor   # only if you run it as a service
+  ```
 
-## Configuration
+Your settings are kept, and new ones are added to `config.py` with their defaults. If an update fails, the previous version stays in place. See the [changelog](CHANGELOG.md) for what's new.
 
-All options live in `src/config.py`. Key settings:
-
-| Setting | Description |
-|---|---|
-| `mqtt_host` | MQTT broker address |
-| `mqtt_user` / `mqtt_password` | MQTT credentials |
-| `mqtt_port` | MQTT port (default `1883`, `8883` for TLS) |
-| `mqtt_tls` | Enable TLS/SSL for the MQTT connection |
-| `mqtt_tls_ca_certs` / `mqtt_tls_insecure` | Optional CA file for a self-signed broker cert, or skip cert verification |
-| `mqtt_websockets` / `mqtt_websocket_path` | Connect over MQTT-over-WebSockets (ports ~9001/8084) and its URL path |
-| `mqtt_discovery_prefix` | HA discovery prefix (default `homeassistant`) |
-| `mqtt_topic_prefix` | Topic prefix (default `rpi-MQTT-monitor`) |
-| `mqtt_uns_structure` | Optional UNS prefix prepended to all topics |
-| `discovery_messages` | Publish HA auto-discovery config messages |
-| `service_sleep_time` | Seconds between readings when running as a service |
-| `update_check_interval` | Seconds between update checks (default `3600`) |
-| `use_availability` | Mark sensors unavailable in HA on read failure |
-| `retain` | Set MQTT retain flag on published messages |
-| `qos` | MQTT QoS level (`0`, `1`, or `2`) |
-| `language` | UI language: `en`, `de`, `fr`, `bg` |
-| `ha_device_name` | Override hostname as the HA device name |
-| `hass_host` / `hass_token` | Home Assistant API URL and long-lived token |
-| `restart_button` | Add a restart button to HA |
-| `shutdown_button` | Add a shutdown button to HA |
-| `suspend_button` / `hibernate_button` | Add suspend (sleep to RAM) / hibernate (sleep to disk) buttons to HA (see below) |
-| `user_sessions` | Add a Logged-in Users sensor listing each session as attributes (see below) |
-| `session_control` | Add lock / log out session buttons to HA (see below) |
-| `display_control` | Add display on/off buttons to HA (auto-detects backend: see below) |
-| `display_on_command` / `display_off_command` | Optional custom commands for display control (override auto-detection) |
-| `display_state_command` | Optional custom command that prints `on`/`off` for the Display state sensor (overrides auto-detection) |
-| `iperf3_targets` | Hosts to measure LAN throughput to with iperf3 (see below) |
-| `iperf3_interval` / `iperf3_duration` | Seconds between iperf3 tests (default `3600`) and length of each test (default `5`) |
-| `custom_scripts` | Add buttons to HA that run custom scripts/programs on the host |
-| `sleep_state` | Publish an `awake` / `sleeping` sensor on suspend/resume (service + MQTT only, see below) |
-| `group_messages` | Send all values as a single CSV message (disables discovery) |
-
-Full configuration reference: [Configuration wiki](https://github.com/hjelev/rpi-mqtt-monitor/wiki/Configuration)
-
-### Display control backends
-
-With `display_control = True`, the monitor on/off buttons auto-detect a working backend for the current environment:
-
-| Environment | Backend used |
-| --- | --- |
-| X11 desktop | `xset dpms force on/off` |
-| wlroots Wayland (Pi labwc/wayfire, sway) | `wlr-randr --output <out> --on/--off` |
-| Raspberry Pi | `vcgencmd display_power 1/0` |
-| GNOME / generic Wayland | `ddcutil` (DDC/CI, hardware level) |
-
-GNOME and most non-wlroots Wayland compositors expose no CLI to force monitors off, so external monitors are controlled over **DDC/CI** with `ddcutil`. When you enable display control during `install.sh`, the installer detects your backend and offers to perform this setup for you. To do it manually:
+## Uninstallation
 
 ```bash
-sudo apt install ddcutil
-echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf
-sudo modprobe i2c-dev
-sudo usermod -aG i2c $USER     # the service runs as this user; re-login or restart the service afterwards
-ddcutil detect                 # confirm your monitor(s) are listed
+rpi-mqtt-monitor --uninstall
 ```
 
-Each monitor must have **DDC/CI enabled in its on-screen (OSD) menu** — some ship with it off.
+This removes the service or cron job, the `rpi-mqtt-monitor` command and the installation folder, including `config.py`.
 
-If none of the above fits your setup, set `display_on_command` / `display_off_command` in `config.py` to any custom command, which always takes precedence over auto-detection.
+## Troubleshooting
 
-### Display state sensor
+Start with these:
 
-With `display_control = True`, a **Display** `binary_sensor` (`ON` / `OFF`) is also published to `<prefix>/<host>/display_state`, so Home Assistant automations can check whether the monitor is on. It reads the state from the same backend as the buttons: `xset q` (DPMS "Monitor is On/Off") on X11, `wlr-randr` ("Enabled: yes/no") on wlroots Wayland, `vcgencmd display_power` on a Raspberry Pi, and `ddcutil getvcp d6` (power mode) over DDC/CI. If none of these is available, it falls back to the kernel's DRM connector DPMS state in `/sys/class/drm`. With several monitors, the sensor is `ON` while any of them is on. The state is refreshed every cycle and right after a display on/off button press. To use your own check, set `display_state_command` to a command that prints `on` or `off` (or `1`/`0`).
-
-### LAN throughput (iperf3)
-
-To keep an eye on network speed between your machines, rpi-mqtt-monitor can run an [iperf3](https://iperf.fr/) test from the monitored host to one or more targets and publish the result as a **LAN Throughput** sensor in Mbit/s per target. On each target (for example your Home Assistant host), install iperf3 and run it as a server: `sudo apt install iperf3`, then `iperf3 -s` (on Debian/Ubuntu the package offers to start it as a service). On the monitored host, install `iperf3` (the installer can do this for you) and list the targets in `config.py`:
-
-```python
-iperf3_targets = [
-    {'name': 'HA', 'host': '192.168.1.10'},
-    {'name': 'NAS', 'host': '192.168.1.20', 'reverse': True},  # target -> this host
-]
+```bash
+rpi-mqtt-monitor --display               # take one reading, print it and publish it
+systemctl status rpi-mqtt-monitor        # is the service running?
+journalctl -u rpi-mqtt-monitor -f        # follow the service log
 ```
 
-By default the test measures upload (this host → target); `'reverse': True` measures the other direction, and `'port'` sets a non-default server port. A test sends as much data as the link allows for `iperf3_duration` seconds, so it runs only every `iperf3_interval` seconds (default one hour); the last result is republished in between and kept in `~/.cache/rpi-mqtt-monitor/iperf3.json`, so cron mode does not test on every run either. An iperf3 server handles one test at a time; if it is busy with another host the test is retried a few times. A failed test makes the sensor unavailable until the next one.
+In API mode, use `rpi-mqtt-monitor --display --hass_api`.
 
-## Home Assistant Integration
+- **Nothing in Home Assistant** — check that its MQTT integration uses the same broker, and that `mqtt_discovery_prefix` matches (default `homeassistant`).
+- **Buttons do nothing** — they need the service and MQTT; a cron job can't receive commands.
+- **A sensor is missing or empty** — some need root or extra tools; see the notes under [What Gets Monitored](#what-gets-monitored).
 
-When `discovery_messages = True` (the default), a new MQTT device is created in Home Assistant automatically — no `configuration.yaml` edits required. Just add it to a dashboard.
+### Home Assistant API errors
 
-The auto-created device groups all readings, controls (restart, shutdown, update), and sensors under a single Home Assistant entry:
-
-<p align="center">
-  <img src="./images/hass-view.png" alt="Auto-created Home Assistant device" />
-</p>
-
-### Home Assistant API
-
-API mode publishes readings to Home Assistant over HTTP. It requires a Home Assistant URL reachable from the monitored machine and a long-lived access token.
-
-1. Open your Home Assistant user profile, find **Long-Lived Access Tokens**, and create a token for this monitor. Copy it when it is shown.
-2. Set these values in `src/config.py`:
-
-   ```python
-   hass_host = "http://homeassistant.local:8123"
-   hass_token = "YOUR_LONG_LIVED_ACCESS_TOKEN"
-   ```
-
-   Use your installation's base URL, including its port when required. The URL should open Home Assistant directly. HTTPS certificates must be trusted by the monitored machine. Keep the token private and restrict access to `config.py`.
-3. Test a single publish from the monitored machine:
-
-   ```sh
-   rpi-mqtt-monitor --hass_api
-   ```
-
-   A failed publish returns a nonzero exit status. For continuous publishing, run `rpi-mqtt-monitor --service --hass_api`; the installer configures this when you choose the Home Assistant API connection method.
-4. Find the readings under **Tools → States** (called **Developer Tools → States** on older Home Assistant versions). Entity IDs follow `sensor.<hostname>_<reading>`, for example `sensor.my_pi_cpu_load`. Existing API entity IDs are preserved.
-
-Zero and false readings are published. A missing reading is published as `unavailable` so an old measurement does not continue to look current. Each publishing cycle reuses an HTTP connection and reports failures while continuing with the remaining readings.
-
-API mode creates states through `/api/states/<entity_id>`. These states have display names, units and sensor metadata, but have no entity-registry unique ID or device-registry grouping. They disappear when Home Assistant restarts and are recreated on the next successful publish. MQTT discovery provides device grouping, registry-managed entities, availability handling and remote controls, including update and power buttons. Full registry support over HTTP would require a Home Assistant integration.
-
-Troubleshooting
-
+- **400** — check Home Assistant's logs. The monitor reports HTTP errors without printing response bodies or token values.
 - **401** — create or verify the long-lived access token in `hass_token`.
 - **403** — check the token user's permissions and your reverse proxy's access rules.
 - **Redirect responses** — set `hass_host` to the final Home Assistant URL. Publishing does not follow redirects.
 - **Connection or TLS errors** — verify the hostname, port, network route and certificate trust from the monitored machine.
-- **HTTP 400** — check Home Assistant's logs and the state payload. The monitor reports HTTP errors without printing response bodies or token values.
 
 See Home Assistant's [REST API documentation](https://developers.home-assistant.io/docs/api/rest/) for endpoint and authentication details.
 
-### Wake on LAN
+## Contributing
 
-Run `rpi-mqtt-monitor --hass_wake` to print the YAML snippet for a Home Assistant Wake-on-LAN switch preconfigured with your device's MAC address and IP.
+Open an [issue](https://github.com/hjelev/rpi-mqtt-monitor/issues) for bugs and feature requests, or submit a pull request — contributions are welcome.
 
-### Suspend and hibernate
+## License
 
-Set `suspend_button = True` and/or `hibernate_button = True` to add **System Suspend** and **System Hibernate** buttons next to Restart and Shutdown. They run `systemctl suspend` / `systemctl hibernate` the same way the restart and shutdown buttons run `reboot` / `poweroff`, so they need the systemd service (`--service`) and MQTT. Suspend keeps your session (open apps and browser tabs) in RAM and resumes in seconds; hibernate saves it to disk and powers off, which needs a swap partition or file at least as large as RAM and hibernation set up in the OS (`busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate` should print `"yes"`). Wake the machine with Wake on LAN (below) or its power button, and enable `sleep_state` to see in Home Assistant when it is asleep.
-
-### Logged-in users and session control
-
-Set `user_sessions = True` to add a **Logged-in Users** sensor. Its state is the number of user sessions, read from systemd-logind (`loginctl`), or from utmp on systems without it. Its attributes list the user names and each session: `id`, `user`, `kind` (`desktop`, `remote` for SSH and other remote logins, or `console`), `remote_host`, `tty`, `locked` and `since` (login time). Background sessions, like the systemd user manager and the display manager's login screen, are not counted.
-
-Set `session_control = True` to add three buttons:
-
-| Button | Does |
-|---|---|
-| **Lock Sessions** | Locks every session (`loginctl lock-sessions`) |
-| **Log Out Remote Sessions** | Ends every remote (SSH) session |
-| **Log Out All Sessions** | Ends every user session, desktop ones included: unsaved work in them is lost |
-
-To act on one session, publish `lock_session:<id>` or `logout_session:<id>` to the command topic (`<discovery_prefix>/update/<host>/command`), with an `id` from the sensor's attributes. Ids are checked against the live session list. Session control needs the systemd service (`--service`) and MQTT. Locking, and logging out other users, need root: run the service as root or give its user passwordless `sudo` for `loginctl`.
-
-### Sleep / wake state
-
-For machines that suspend and resume (e.g. a desktop that sleeps every night), set `sleep_state = True` (or answer yes in `install.sh`). The service then watches systemd-logind over D-Bus and publishes a **Sleep State** sensor to `<prefix>/<host>/sleep_state`:
-
-- **Before suspend/hibernate:** `sleeping` is published and `status` goes to disconnected immediately. The service holds a short logind "delay" lock so this goes out before the machine sleeps (logind caps the delay at `InhibitDelayMaxSec`, so suspend can never be blocked).
-- **After resume:** the service reconnects, publishes `awake` and sends fresh readings straight away.
-
-Requires running as the systemd service (`--service`) in MQTT mode on a systemd host. Check it is active with `systemd-inhibit --list` — an `rpi-mqtt-monitor` entry should be listed.
-
-### Home Assistant Dashboard
-
-<p align="center">
-  <img src="./images/hass-dashboard.png" alt="Home Assistant dashboard" />
-</p>
-
-## External Sensors
-
-Supports DS18B20 (1-Wire temperature), SHT21 (I²C temperature + humidity) and INA219 (I²C current / voltage, e.g. UPS boards) sensors, and MFRC522 / RC522 RFID readers.
-
-Configure in `config.py`:
-
-```python
-ext_sensors = [
-    ["Housing", "ds18b20", "0014531448ff", -300],
-    ["ext2",    "sht21",   0,              [-300, 0]],
-    ["Door",    "mfrc522", 0,              None],
-]
-```
-
-### RFID reader (MFRC522 / RC522)
-
-Tags scanned on an RC522 module are sent to Home Assistant as MQTT **tag scanner** events: they appear under *Settings → Tags* and can trigger *Tag scanned* automations. A **Last RFID Tag** sensor holds the UID of the last tag (uppercase hex, e.g. `04A2B3C4D5E680`) with a `scanned_at` attribute. A tag left on the reader counts as one scan.
-
-- Wiring (SPI0): SDA → GPIO8 (CE0), SCK → GPIO11, MOSI → GPIO10, MISO → GPIO9, RST → 3.3V, 3.3V → 3.3V, GND → GND; IRQ unused.
-- Enable SPI (`sudo raspi-config` → Interface Options → SPI) and install spidev into the monitor's venv: `rpi_mon_env/bin/pip install spidev` (run in the install folder).
-- The third field picks the SPI device: `0` = `/dev/spidev0.0`, `"0.1"` = `/dev/spidev0.1`.
-- Live scans need the systemd service and MQTT. Run `rpi-mqtt-monitor --display` to check the reader is detected.
-
-### INA219 (UPS current / voltage)
-
-An INA219 on I²C — for example on a Waveshare UPS Module 3S — reports voltage, current
-and power. Set `battery_cells` to also get battery percent and a charging sensor.
-Enable I²C (`sudo raspi-config` → Interface Options → I2C) and find the address with
-`i2cdetect -y 1`.
-
-```python
-ext_sensors = [
-    ["UPS", "ina219", 0x41, None, {"shunt_ohms": 0.01, "battery_cells": 3}],
-]
-```
-
-| Option | Default | Meaning |
-|---|---|---|
-| `shunt_ohms` | `0.1` | Shunt resistor on the board (Waveshare UPS 3S: `0.01`) |
-| `battery_cells` | `0` | Li-ion cells in series; `0` turns off the battery and charging sensors |
-| `cell_empty_v` / `cell_full_v` | `3.0` / `4.2` | Cell voltage counted as 0 % / 100 % |
-| `charge_threshold` | `0.05` | Current (A) above which the battery counts as charging |
-| `invert_current` | `False` | Flip the sign if charging shows as negative current |
-| `bus` / `samples` | `1` / `5` | I²C bus number / readings averaged per update |
-
-Battery percent is estimated from pack voltage, so it reads high while charging.
-
-Full setup guide: [External Sensors wiki](https://github.com/hjelev/rpi-mqtt-monitor/wiki/External-Sensors)
-
-## Feature Requests
-
-Open an [issue](https://github.com/hjelev/rpi-mqtt-monitor/issues) or submit a pull request — contributions are welcome.
+[GPL-3.0](LICENSE)

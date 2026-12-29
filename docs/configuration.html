@@ -51,14 +51,19 @@
           <tr><td><code>mqtt_uns_structure</code></td><td>Optional UNS prefix prepended to all topics</td></tr>
           <tr><td><code>discovery_messages</code></td><td>Publish HA auto-discovery config messages</td></tr>
           <tr><td><code>hass_status_topic</code></td><td>Topic of HA's birth message (default <code>homeassistant/status</code>). The service resends discovery messages when HA restarts; <code>""</code> disables this</td></tr>
-          <tr><td><code>service_sleep_time</code></td><td>Seconds between readings when running as a service</td></tr>
+          <tr><td><code>service_sleep_time</code></td><td>Seconds between readings when running as a service (default <code>120</code>)</td></tr>
+          <tr><td><code>expire_after_time</code></td><td>Seconds without a new reading before HA marks a sensor unavailable (default 3 × <code>service_sleep_time</code>)</td></tr>
+          <tr><td><code>random_delay</code></td><td>Optional delay in seconds before each publish, to spread the load when many hosts run at the same time</td></tr>
           <tr><td><code>update_check_interval</code></td><td>Seconds between update checks (default <code>3600</code>)</td></tr>
           <tr><td><code>use_availability</code></td><td>Mark sensors unavailable in HA on read failure</td></tr>
           <tr><td><code>retain</code></td><td>Set MQTT retain flag on published messages</td></tr>
           <tr><td><code>qos</code></td><td>MQTT QoS level (<code>0</code>, <code>1</code>, or <code>2</code>)</td></tr>
-          <tr><td><code>language</code></td><td>UI language: <code>en</code>, <code>de</code>, <code>fr</code>, <code>bg</code></td></tr>
+          <tr><td><code>language</code></td><td>Language of the sensor names: <code>en</code>, <code>de</code>, <code>fr</code>, <code>bg</code></td></tr>
           <tr><td><code>ha_device_name</code></td><td>Override hostname as the HA device name</td></tr>
           <tr><td><code>hass_host</code> / <code>hass_token</code></td><td>Home Assistant API URL and long-lived token</td></tr>
+          <tr><td><code>used_space_path</code></td><td>Main disk path to monitor (default <code>/</code>)</td></tr>
+          <tr><td><code>cpu_thermal_zone</code></td><td>Sensor used for the CPU temperature</td></tr>
+          <tr><td><code>update</code></td><td>Allow updating the script from HA</td></tr>
           <tr><td><code>restart_button</code></td><td>Add a restart button to HA</td></tr>
           <tr><td><code>shutdown_button</code></td><td>Add a shutdown button to HA</td></tr>
           <tr><td><code>suspend_button</code> / <code>hibernate_button</code></td><td>Add suspend (sleep to RAM) / hibernate (sleep to disk) buttons to HA</td></tr>
@@ -69,14 +74,18 @@
           <tr><td><code>display_state_command</code></td><td>Optional custom command that prints <code>on</code>/<code>off</code> for the Display state sensor (overrides auto-detection)</td></tr>
           <tr><td><code>iperf3_targets</code></td><td>Hosts to measure LAN throughput to with iperf3 (see below)</td></tr>
           <tr><td><code>iperf3_interval</code> / <code>iperf3_duration</code></td><td>Seconds between iperf3 tests (default <code>3600</code>) and length of each test (default <code>5</code>)</td></tr>
-          <tr><td><code>custom_scripts</code></td><td>Add buttons to HA that run custom scripts/programs on the host</td></tr>
+          <tr><td><code>custom_scripts</code></td><td>Add buttons to HA that run custom scripts/programs on the host (see below)</td></tr>
+          <tr><td><code>custom_script_timeout</code></td><td>Most seconds a custom script may run before it is stopped (default <code>300</code>)</td></tr>
           <tr><td><code>sleep_state</code></td><td>Publish an <code>awake</code> / <code>sleeping</code> sensor on suspend/resume (service + MQTT only)</td></tr>
           <tr><td><code>group_messages</code></td><td>Send all values as a single CSV message (disables discovery)</td></tr>
+          <tr><td><code>output_filename</code> / <code>output_mode</code></td><td>Also write values to a local file, overwriting (<code>w</code>) or appending (<code>a</code>). <code>get_content_outputfile()</code> in <code>config.py</code> sets the content</td></tr>
         </tbody>
       </table>
 
-      <p>Full configuration reference:
-        <a href="https://github.com/hjelev/rpi-mqtt-monitor/wiki/Configuration" target="_blank" rel="noopener">Configuration wiki</a>.</p>
+      <p>Every setting is explained in
+        <a href="https://github.com/hjelev/rpi-mqtt-monitor/blob/master/src/config.py.example" target="_blank" rel="noopener"><code>src/config.py.example</code></a>.
+        If you run the service, restart it to apply changes:</p>
+      <pre><code>sudo systemctl restart rpi-mqtt-monitor</code></pre>
 
       <h2>Interactive configurator</h2>
       <p>Run <code>rpi-mqtt-monitor --config</code> to edit these settings from a terminal UI instead of
@@ -88,7 +97,18 @@
         <img src="images/configurator.png" alt="Interactive TUI configurator" />
       </figure>
 
-      <h2>Display control backends</h2>
+      <h2 id="custom-scripts">Custom scripts</h2>
+      <p>Each entry in <code>custom_scripts</code> adds a button to Home Assistant that runs a program
+        on the monitored machine. It needs the systemd service and MQTT.</p>
+      <pre><code>custom_scripts = [
+    # path, icon, unique id
+    ["/home/pi/scripts/backup.sh", "mdi:backup-restore", "run_backup"],
+]</code></pre>
+      <p>This one adds a <strong>Run Backup</strong> button. The file must be executable and start with a
+        shebang such as <code>#!/bin/bash</code>. It is run directly, without a shell, as the user the
+        service runs as (<strong>root</strong> by default), so make sure other users can't edit it.</p>
+
+      <h2 id="display-control">Display control backends</h2>
       <p>With <code>display_control = True</code>, the monitor on/off buttons auto-detect a working
         backend for the current environment:</p>
 
@@ -110,7 +130,7 @@
       <pre><code>sudo apt install ddcutil
 echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf
 sudo modprobe i2c-dev
-sudo usermod -aG i2c $USER     # the service runs as this user; re-login or restart the service afterwards
+sudo usermod -aG i2c $USER     # not needed for the service, which runs as root; log in again afterwards
 ddcutil detect                 # confirm your monitor(s) are listed</code></pre>
 
       <p>Each monitor must have <strong>DDC/CI enabled in its on-screen (OSD) menu</strong> — some
@@ -120,7 +140,7 @@ ddcutil detect                 # confirm your monitor(s) are listed</code></pre>
         <code>display_off_command</code> in <code>config.py</code> to any custom command, which always
         takes precedence over auto-detection.</p>
 
-      <h2>Display state sensor</h2>
+      <h2 id="display-state">Display state sensor</h2>
       <p>With <code>display_control = True</code>, a <strong>Display</strong> <code>binary_sensor</code>
         (<code>ON</code> / <code>OFF</code>) is also published to
         <code>&lt;prefix&gt;/&lt;host&gt;/display_state</code>, so Home Assistant automations can check
@@ -131,13 +151,14 @@ ddcutil detect                 # confirm your monitor(s) are listed</code></pre>
         With several monitors the sensor is <code>ON</code> while any of them is on. It refreshes
         every cycle and right after a display on/off button press. Set
         <code>display_state_command</code> to a command printing <code>on</code> or <code>off</code>
-        to use your own check.</p>
+        (or <code>1</code>/<code>0</code>) to use your own check.</p>
 
-      <h2>LAN throughput (iperf3)</h2>
+      <h2 id="iperf3">LAN throughput (iperf3)</h2>
       <p>List hosts in <code>iperf3_targets</code> to run an iperf3 test from the monitored host to
         each of them and publish a <strong>LAN Throughput</strong> sensor in Mbit/s per target. Each
         target needs an iperf3 server (<code>sudo apt install iperf3</code>, then
-        <code>iperf3 -s</code>, for example on your Home Assistant host); the monitored host needs
+        <code>iperf3 -s</code>, for example on your Home Assistant host; on Debian and Ubuntu the package
+        offers to start it as a service); the monitored host needs
         <code>iperf3</code> too, which the installer can install.</p>
       <pre><code>iperf3_targets = [
     {'name': 'HA', 'host': '192.168.1.10'},
