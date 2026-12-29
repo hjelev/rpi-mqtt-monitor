@@ -1,7 +1,7 @@
 # Documentation site
 
-A static, multi-page website for Raspberry Pi MQTT Monitor — plain HTML + one CSS file, no build
-step. The project `README.md` summarises these pages and links to sections in them, so keep the
+A static, multi-page website for Raspberry Pi MQTT Monitor: plain HTML, one CSS file and one small
+script. There is no build step and nothing to install. The project `README.md` summarises these pages and links to sections in them, so keep the
 heading `id`s when editing. The changelog page is derived from `CHANGELOG.md`.
 
 ## Preview locally
@@ -27,6 +27,17 @@ is the home page and images resolve from `docs/images/`).
 - `home-assistant.html` — HA integration
 - `external-sensors.html` — external sensors
 - `changelog.html` — release notes
-- `assets/styles.css` — shared theme (auto light/dark) and layout
-- `assets/nav.js` — mobile sidebar toggle
+- `assets/styles.css` — shared theme (light/dark) and layout; colours are variables at the top
+- `assets/nav.js` — theme button, mobile menu, copy buttons, heading links, "On this page" list
+- `assets/fonts/` — Atkinson Hyperlegible Next and Mono, with their licence (`OFL.txt`)
 - `images/` — images used by the pages
+
+## Editing
+
+- The header, sidebar and footer are repeated in every page, so change them in all of them.
+- Give each `h2` and `h3` an `id`. Headings with one get a link and appear under "On this page".
+  In the changelog only the versions have one: `<h2 id="v1.5.5">v1.5.5 <time datetime="2026-12-29">2026-12-29</time></h2>`.
+- Wrap tables in `<div class="table-wrap">` so that they scroll on phones.
+- Every `<pre>` gets a copy button. Use `<pre class="output">` for program output, and
+  `<span class="c"># …</span>` to dim a comment.
+- In the metrics table, use `<td class="on">enabled</td>` or `<td class="off">disabled</td>`.

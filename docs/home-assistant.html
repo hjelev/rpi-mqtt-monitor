@@ -3,38 +3,50 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Home Assistant Integration · Raspberry Pi MQTT Monitor</title>
+  <title>Home Assistant integration · Raspberry Pi MQTT Monitor</title>
   <link rel="icon" type="image/png" href="images/logo_small.png" />
+  <link rel="preload" href="assets/fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="assets/styles.css" />
+  <script>try { var t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
   <script src="assets/nav.js" defer></script>
   <script defer src="https://m.masoko.net/core-util" data-website-id="cea85e2c-c730-4118-afeb-ab506840b885"></script>
 </head>
 <body>
+  <a class="skip-link" href="#content">Skip to content</a>
   <header class="site-header">
-    <button class="hamburger" aria-label="Toggle navigation">☰</button>
-    <a class="brand" href="index.html"><img class="brand-logo" src="images/logo_small.png" alt="" /> Raspberry Pi MQTT Monitor</a>
-    <span class="spacer"></span>
-    <a class="gh" href="https://github.com/hjelev/rpi-mqtt-monitor" target="_blank" rel="noopener">GitHub ↗</a>
+    <button class="icon-btn hamburger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v2H3zM3 11h18v2H3zM3 17h18v2H3z"/></svg></button>
+    <a class="brand" href="index.html"><img class="brand-logo" src="images/logo_small.png" width="97" height="82" alt="" /> Raspberry Pi MQTT Monitor</a>
+    <a class="header-link" href="installation.html">Docs</a>
+    <a class="header-link" href="changelog.html">Changelog</a>
+    <a class="header-link" href="https://github.com/hjelev/rpi-mqtt-monitor"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg> GitHub</a>
+    <button class="icon-btn theme-btn" type="button" hidden></button>
   </header>
 
   <div class="layout">
-    <aside class="sidebar">
-      <nav>
-        <div class="nav-title">Documentation</div>
-        <a href="index.html">Home</a>
-        <a href="monitoring.html">What Gets Monitored</a>
-        <a href="installation.html">Installation</a>
-        <a href="cli.html">CLI Reference</a>
-        <a href="configuration.html">Configuration</a>
-        <a href="home-assistant.html" class="active">Home Assistant</a>
-        <a href="external-sensors.html">External Sensors</a>
-        <a href="changelog.html">Changelog</a>
+    <aside class="sidebar" id="site-nav">
+      <nav aria-label="Documentation">
+        <h2>Get started</h2>
+        <ul>
+          <li><a href="installation.html">Installation</a></li>
+          <li><a href="monitoring.html">What gets monitored</a></li>
+        </ul>
+        <h2>Set up</h2>
+        <ul>
+          <li><a href="configuration.html">Configuration</a></li>
+          <li><a href="home-assistant.html" aria-current="page">Home Assistant</a></li>
+          <li><a href="external-sensors.html">External sensors</a></li>
+        </ul>
+        <h2>Reference</h2>
+        <ul>
+          <li><a href="cli.html">CLI reference</a></li>
+          <li><a href="changelog.html">Changelog</a></li>
+        </ul>
       </nav>
     </aside>
     <div class="backdrop"></div>
 
-    <main class="content">
-      <h1>Home Assistant Integration</h1>
+    <main class="content" id="content">
+      <h1>Home Assistant integration</h1>
       <p>When <code>discovery_messages = True</code> (the default), a new MQTT device is created in
         Home Assistant automatically — no <code>configuration.yaml</code> edits required. Just add it
         to a dashboard.</p>
@@ -44,7 +56,7 @@
         <img src="images/hass-view.png" alt="Auto-created Home Assistant device" />
       </figure>
 
-      <h3>Availability</h3>
+      <h2 id="availability">Availability</h2>
       <p>When running as a service, all entities become unavailable while the machine is offline or
         asleep, except <strong>Status</strong> and <strong>Sleep State</strong>. After a Home Assistant
         restart the service resends its discovery messages within seconds. If you changed the birth
@@ -53,7 +65,7 @@
 
       <h2 id="mqtt-or-api">MQTT or Home Assistant API</h2>
       <p>Use MQTT if you can. API mode is for setups without a broker and only sends readings.</p>
-      <table>
+      <div class="table-wrap"><table>
         <thead><tr><th></th><th>MQTT</th><th>Home Assistant API</th></tr></thead>
         <tbody>
           <tr><td>Needs</td><td>An MQTT broker</td><td>A Home Assistant URL and long-lived token</td></tr>
@@ -64,7 +76,7 @@
           <tr><td>Buttons: restart, shutdown, display, sessions, custom scripts</td><td>Yes, with the service</td><td>No</td></tr>
           <tr><td>Sleep state, RFID tag scans, script and APT update sensors</td><td>Yes, with the service</td><td>No</td></tr>
         </tbody>
-      </table>
+      </table></div>
 
       <h2 id="api">Home Assistant API</h2>
       <p>API mode sends readings over HTTP to Home Assistant. Create a long-lived access token
@@ -113,14 +125,14 @@ hass_token = "YOUR_LONG_LIVED_ACCESS_TOKEN"</code></pre>
         time). Background sessions, like the systemd user manager and the display manager's login
         screen, are not counted.</p>
       <p>Set <code>session_control = True</code> to add three buttons:</p>
-      <table>
+      <div class="table-wrap"><table>
         <thead><tr><th>Button</th><th>Does</th></tr></thead>
         <tbody>
           <tr><td><strong>Lock Sessions</strong></td><td>Locks every session (<code>loginctl lock-sessions</code>)</td></tr>
           <tr><td><strong>Log Out Remote Sessions</strong></td><td>Ends every remote (SSH) session</td></tr>
           <tr><td><strong>Log Out All Sessions</strong></td><td>Ends every user session, desktop ones included: unsaved work in them is lost</td></tr>
         </tbody>
-      </table>
+      </table></div>
       <p>To act on one session, publish <code>lock_session:&lt;id&gt;</code> or
         <code>logout_session:&lt;id&gt;</code> to the command topic
         (<code>&lt;discovery_prefix&gt;/update/&lt;host&gt;/command</code>), with an <code>id</code> from
@@ -148,17 +160,28 @@ hass_token = "YOUR_LONG_LIVED_ACCESS_TOKEN"</code></pre>
       <p>Requires the systemd service (<code>--service</code>) in MQTT mode on a systemd host. Check it
         is active with <code>systemd-inhibit --list</code>.</p>
 
-      <h2>Home Assistant Dashboard</h2>
+      <h2 id="home-assistant-dashboard">Home Assistant dashboard</h2>
       <figure>
         <img src="images/hass-dashboard.png" alt="Home Assistant dashboard" />
       </figure>
+
+      <nav class="pager" aria-label="Previous and next page">
+        <a rel="prev" href="configuration.html"><span>Previous</span>Configuration</a>
+        <a rel="next" href="external-sensors.html"><span>Next</span>External sensors</a>
+      </nav>
     </main>
+
+    <nav class="toc" aria-label="On this page"></nav>
   </div>
 
   <footer class="site-footer">
-    Raspberry Pi MQTT Monitor ·
-    <a href="https://github.com/hjelev/rpi-mqtt-monitor" target="_blank" rel="noopener">GitHub</a> ·
-    <a href="https://github.com/hjelev/rpi-mqtt-monitor/releases" target="_blank" rel="noopener">Releases</a>
+    <div>
+      <span>Raspberry Pi MQTT Monitor</span>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor">GitHub</a>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor/releases">Releases</a>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor/issues">Report an issue</a>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor/blob/master/LICENSE">License</a>
+    </div>
   </footer>
 </body>
 </html>

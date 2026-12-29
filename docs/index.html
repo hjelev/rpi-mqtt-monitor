@@ -6,85 +6,182 @@
   <title>Raspberry Pi MQTT Monitor</title>
   <meta name="description" content="Monitor your Raspberry Pi or Linux system health in Home Assistant via MQTT — up and running in minutes with zero manual HA configuration." />
   <link rel="icon" type="image/png" href="images/logo_small.png" />
+  <link rel="preload" href="assets/fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="assets/styles.css" />
+  <script>try { var t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
   <script src="assets/nav.js" defer></script>
   <script defer src="https://m.masoko.net/core-util" data-website-id="cea85e2c-c730-4118-afeb-ab506840b885"></script>
 </head>
-<body>
+<body class="home">
+  <a class="skip-link" href="#content">Skip to content</a>
   <header class="site-header">
-    <button class="hamburger" aria-label="Toggle navigation">☰</button>
-    <a class="brand" href="index.html"><img class="brand-logo" src="images/logo_small.png" alt="" /> Raspberry Pi MQTT Monitor</a>
-    <span class="spacer"></span>
-    <a class="gh" href="https://github.com/hjelev/rpi-mqtt-monitor" target="_blank" rel="noopener">GitHub ↗</a>
+    <button class="icon-btn hamburger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v2H3zM3 11h18v2H3zM3 17h18v2H3z"/></svg></button>
+    <a class="brand" href="index.html"><img class="brand-logo" src="images/logo_small.png" width="97" height="82" alt="" /> Raspberry Pi MQTT Monitor</a>
+    <a class="header-link" href="installation.html">Docs</a>
+    <a class="header-link" href="changelog.html">Changelog</a>
+    <a class="header-link" href="https://github.com/hjelev/rpi-mqtt-monitor"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg> GitHub</a>
+    <button class="icon-btn theme-btn" type="button" hidden></button>
   </header>
 
-  <div class="layout">
-    <aside class="sidebar">
-      <nav>
-        <div class="nav-title">Documentation</div>
-        <a href="index.html" class="active">Home</a>
-        <a href="monitoring.html">What Gets Monitored</a>
-        <a href="installation.html">Installation</a>
-        <a href="cli.html">CLI Reference</a>
-        <a href="configuration.html">Configuration</a>
-        <a href="home-assistant.html">Home Assistant</a>
-        <a href="external-sensors.html">External Sensors</a>
-        <a href="changelog.html">Changelog</a>
-      </nav>
-    </aside>
-    <div class="backdrop"></div>
-
-    <main class="content">
-      <section class="hero">
-        <figure>
-          <img src="images/rpi-mqtt-monitor-min.png" alt="Raspberry Pi MQTT Monitor" />
-        </figure>
-        <div class="badges">
-          <a href="https://github.com/hjelev/rpi-mqtt-monitor/releases"><img src="https://img.shields.io/github/v/release/hjelev/rpi-mqtt-monitor" alt="Latest release" /></a>
-          <a href="https://github.com/hjelev/rpi-mqtt-monitor/issues"><img src="https://img.shields.io/github/issues/hjelev/rpi-mqtt-monitor" alt="Issues" /></a>
-          <a href="https://github.com/hjelev/rpi-mqtt-monitor"><img src="https://img.shields.io/github/languages/top/hjelev/rpi-mqtt-monitor" alt="Top language" /></a>
-        </div>
-      </section>
-
-      <h1><img class="h1-logo" src="images/logo_small.png" alt="" /> Raspberry Pi MQTT Monitor</h1>
-      <p class="lead">The easiest way to monitor your Raspberry Pi or Linux system health in
-        <a href="https://www.home-assistant.io/" target="_blank" rel="noopener">Home Assistant</a>
-        — up and running in minutes with zero manual HA configuration.</p>
-
-      <div class="cta-row">
-        <a class="btn" href="installation.html">Get started →</a>
-        <a class="btn secondary" href="https://github.com/hjelev/rpi-mqtt-monitor" target="_blank" rel="noopener">View on GitHub</a>
-      </div>
-
-      <h2>Features</h2>
-      <ul class="feature-list">
-        <li><strong>Zero-config Home Assistant setup</strong> — MQTT discovery messages create devices and sensors automatically</li>
-        <li><strong>Remote control</strong> — restart, shutdown, and update your device from Home Assistant</li>
-        <li><strong>Custom scripts</strong> — run your own scripts/programs on the host from Home Assistant buttons</li>
-        <li><strong>Flexible delivery</strong> — publish over MQTT or directly via the Home Assistant REST API</li>
-        <li><strong>Run as a service or cron job</strong> — auto-configured by the installer</li>
-        <li><strong>External sensor support</strong> — DS18B20 (temperature), SHT21 (temperature + humidity), INA219 (UPS current / voltage / battery) and MFRC522 / RC522 RFID readers</li>
-        <li><strong>Sensor availability</strong> — sensors are marked unavailable in HA when readings fail</li>
-        <li><strong>Multi-language</strong> — English, German, French, and Bulgarian</li>
-        <li><strong>Easy updates</strong> — run <code>rpi-mqtt-monitor --update</code> or trigger from the Home Assistant UI</li>
+  <aside class="sidebar" id="site-nav">
+    <nav aria-label="Documentation">
+      <h2>Get started</h2>
+      <ul>
+        <li><a href="installation.html">Installation</a></li>
+        <li><a href="monitoring.html">What gets monitored</a></li>
       </ul>
+      <h2>Set up</h2>
+      <ul>
+        <li><a href="configuration.html">Configuration</a></li>
+        <li><a href="home-assistant.html">Home Assistant</a></li>
+        <li><a href="external-sensors.html">External sensors</a></li>
+      </ul>
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="cli.html">CLI reference</a></li>
+        <li><a href="changelog.html">Changelog</a></li>
+      </ul>
+    </nav>
+  </aside>
+  <div class="backdrop"></div>
 
-      <h2>Explore the docs</h2>
-      <div class="cards">
-        <a class="card" href="monitoring.html"><h3>What Gets Monitored</h3><p>The full list of metrics and their config keys.</p></a>
-        <a class="card" href="installation.html"><h3>Installation</h3><p>One-line automated install, service or cron setup.</p></a>
-        <a class="card" href="cli.html"><h3>CLI Reference</h3><p>Every command-line flag explained.</p></a>
-        <a class="card" href="configuration.html"><h3>Configuration</h3><p>All <code>config.py</code> settings and display backends.</p></a>
-        <a class="card" href="home-assistant.html"><h3>Home Assistant</h3><p>Discovery, REST API, Wake-on-LAN and dashboards.</p></a>
-        <a class="card" href="external-sensors.html"><h3>External Sensors</h3><p>Wire up DS18B20, SHT21, INA219 and RC522 RFID sensors.</p></a>
+  <main id="content">
+    <section class="hero">
+      <div class="wide">
+        <h1>Monitor your Raspberry&nbsp;Pi in Home&nbsp;Assistant</h1>
+        <p class="lead">One command installs it on a Raspberry Pi or any Debian-based Linux machine.
+          Its sensors then show up in Home Assistant by themselves.</p>
+        <div class="install">
+          <div class="codeblock wrap">
+            <pre><code>bash &lt;(curl -s https://raw.githubusercontent.com/hjelev/rpi-mqtt-monitor/master/remote_install.sh)</code></pre>
+          </div>
+        </div>
+        <p class="hero-links">
+          <a class="btn" href="installation.html">Read the install guide</a>
+          <a href="https://github.com/hjelev/rpi-mqtt-monitor/releases"><img src="https://img.shields.io/github/v/release/hjelev/rpi-mqtt-monitor?style=flat-square&amp;label=latest%20release&amp;labelColor=2c4a61&amp;color=357233" height="20" alt="Latest release" /></a>
+        </p>
+
+        <table class="flow">
+          <thead>
+            <tr>
+              <th colspan="3" scope="colgroup">MQTT messages</th>
+              <th class="to" colspan="2" scope="colgroup">What you see in Home Assistant</th>
+            </tr>
+          </thead>
+          <tbody>
+          <tr style="--i:0">
+            <td class="topic"><span>rpi-MQTT-monitor/raspberrypi/</span><b>cpu_load</b></td>
+            <td class="payload"><span>12.5</span></td>
+            <td class="wire" aria-hidden="true"><i><b></b></i></td>
+            <td class="entity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,16A3,3 0 0,1 9,13C9,11.88 9.61,10.9 10.5,10.39L20.21,4.77L14.68,14.35C14.18,15.33 13.17,16 12,16M12,3C13.81,3 15.5,3.5 16.97,4.32L14.87,5.53C14,5.19 13,5 12,5A8,8 0 0,0 4,13C4,15.21 4.89,17.21 6.34,18.65H6.35C6.74,19.04 6.74,19.67 6.35,20.06C5.96,20.45 5.32,20.45 4.93,20.07V20.07C3.12,18.26 2,15.76 2,13A10,10 0 0,1 12,3M22,13C22,15.76 20.88,18.26 19.07,20.07V20.07C18.68,20.45 18.05,20.45 17.66,20.06C17.27,19.67 17.27,19.04 17.66,18.65V18.65C19.11,17.2 20,15.21 20,13C20,12 19.81,11 19.46,10.1L20.67,8C21.5,9.5 22,11.18 22,13Z" /></svg>CPU load</td>
+            <td class="state"><span>12.5 %</span></td>
+          </tr>
+          <tr style="--i:1">
+            <td class="topic"><span>rpi-MQTT-monitor/raspberrypi/</span><b>cpu_temp</b></td>
+            <td class="payload"><span>47.2</span></td>
+            <td class="wire" aria-hidden="true"><i><b></b></i></td>
+            <td class="entity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 13V5A3 3 0 0 0 9 5V13A5 5 0 1 0 15 13M12 4A1 1 0 0 1 13 5V8H11V5A1 1 0 0 1 12 4Z" /></svg>CPU Temperature</td>
+            <td class="state"><span>47.2 °C</span></td>
+          </tr>
+          <tr style="--i:2">
+            <td class="topic"><span>rpi-MQTT-monitor/raspberrypi/</span><b>used_space</b></td>
+            <td class="payload"><span>23</span></td>
+            <td class="wire" aria-hidden="true"><i><b></b></i></td>
+            <td class="entity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6,2H18A2,2 0 0,1 20,4V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V4A2,2 0 0,1 6,2M12,4A6,6 0 0,0 6,10C6,13.31 8.69,16 12.1,16L11.22,13.77C10.95,13.29 11.11,12.68 11.59,12.4L12.45,11.9C12.93,11.63 13.54,11.79 13.82,12.27L15.74,14.69C17.12,13.59 18,11.9 18,10A6,6 0 0,0 12,4M12,9A1,1 0 0,1 13,10A1,1 0 0,1 12,11A1,1 0 0,1 11,10A1,1 0 0,1 12,9M7,18A1,1 0 0,0 6,19A1,1 0 0,0 7,20A1,1 0 0,0 8,19A1,1 0 0,0 7,18M12.09,13.27L14.58,19.58L17.17,18.08L12.95,12.77L12.09,13.27Z" /></svg>Disk Usage</td>
+            <td class="state"><span>23 %</span></td>
+          </tr>
+          <tr style="--i:3">
+            <td class="topic"><span>rpi-MQTT-monitor/raspberrypi/</span><b>memory</b></td>
+            <td class="payload"><span>35</span></td>
+            <td class="wire" aria-hidden="true"><i><b></b></i></td>
+            <td class="entity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17,17H7V7H17M21,11V9H19V7C19,5.89 18.1,5 17,5H15V3H13V5H11V3H9V5H7C5.89,5 5,5.89 5,7V9H3V11H5V13H3V15H5V17A2,2 0 0,0 7,19H9V21H11V19H13V21H15V19H17A2,2 0 0,0 19,17V15H21V13H19V11M13,13H11V11H13M15,9H9V15H15V9Z" /></svg>Memory Usage</td>
+            <td class="state"><span>35 %</span></td>
+          </tr>
+          <tr class="back" style="--i:4">
+            <td class="topic"><span>homeassistant/update/raspberrypi/</span><b>command</b></td>
+            <td class="payload"><span>restart</span></td>
+            <td class="wire" aria-hidden="true"><i><b></b></i></td>
+            <td class="entity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12,4C14.1,4 16.1,4.8 17.6,6.3C20.7,9.4 20.7,14.5 17.6,17.6C15.8,19.5 13.3,20.2 10.9,19.9L11.4,17.9C13.1,18.1 14.9,17.5 16.2,16.2C18.5,13.9 18.5,10.1 16.2,7.7C15.1,6.6 13.5,6 12,6V10.6L7,5.6L12,0.6V4M6.3,17.6C3.7,15 3.3,11 5.1,7.9L6.6,9.4C5.5,11.6 5.9,14.4 7.8,16.2C8.3,16.7 8.9,17.1 9.6,17.4L9,19.4C8,19 7.1,18.4 6.3,17.6Z" /></svg>System Restart</td>
+            <td class="state"><span>Press</span></td>
+          </tr>
+          </tbody>
+        </table>
       </div>
-    </main>
-  </div>
+    </section>
+
+    <section class="wide home-section">
+      <h2>What it does</h2>
+      <dl class="features">
+        <div>
+          <dt>Zero-config Home Assistant setup</dt>
+          <dd>MQTT discovery messages create devices and sensors automatically.</dd>
+        </div>
+        <div>
+          <dt>Remote control</dt>
+          <dd>Restart, shutdown, and update your device from Home Assistant.</dd>
+        </div>
+        <div>
+          <dt>Custom scripts</dt>
+          <dd>Run your own scripts/programs on the host from Home Assistant buttons.</dd>
+        </div>
+        <div>
+          <dt>Flexible delivery</dt>
+          <dd>Publish over MQTT or directly via the Home Assistant REST API.</dd>
+        </div>
+        <div>
+          <dt>Run as a service or cron job</dt>
+          <dd>Auto-configured by the installer.</dd>
+        </div>
+        <div>
+          <dt>External sensor support</dt>
+          <dd>DS18B20 (temperature), SHT21 (temperature + humidity), INA219 (UPS current / voltage / battery) and MFRC522 / RC522 RFID readers.</dd>
+        </div>
+        <div>
+          <dt>Sensor availability</dt>
+          <dd>Sensors are marked unavailable in HA when readings fail.</dd>
+        </div>
+        <div>
+          <dt>Multi-language</dt>
+          <dd>English, German, French, and Bulgarian.</dd>
+        </div>
+        <div>
+          <dt>Easy updates</dt>
+          <dd>Run <code>rpi-mqtt-monitor --update</code> or trigger from the Home Assistant UI.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="wide home-section shot">
+      <div>
+        <h2>One device, every reading and control</h2>
+        <p>Home Assistant groups everything from one machine together: sensors, restart and shutdown
+          buttons, and the update notice. Add any of it to a dashboard or an automation.</p>
+        <p><a href="monitoring.html">See everything it can monitor</a></p>
+      </div>
+      <figure><img src="images/hass-dashboard.png" width="992" height="775" loading="lazy" alt="Home Assistant cards for a machine called mini-pc, with sensor readings on the left and controls on the right" /></figure>
+    </section>
+
+    <section class="wide home-section home-end">
+      <h2>Guides</h2>
+      <ul class="guides">
+        <li><a href="installation.html"><b>Installation</b>Install with one command or by hand, update, uninstall.</a></li>
+        <li><a href="monitoring.html"><b>What gets monitored</b>Every metric, its config key and whether it is on by default.</a></li>
+        <li><a href="configuration.html"><b>Configuration</b>All <code>config.py</code> settings, custom scripts, display control and iperf3.</a></li>
+        <li><a href="home-assistant.html"><b>Home Assistant</b>MQTT or API, suspend, user sessions, Wake on LAN and sleep state.</a></li>
+        <li><a href="external-sensors.html"><b>External sensors</b>Connect DS18B20, SHT21, INA219 and RC522 RFID hardware.</a></li>
+        <li><a href="cli.html"><b>CLI reference</b>Every command-line flag and the interactive configurator.</a></li>
+      </ul>
+    </section>
+  </main>
 
   <footer class="site-footer">
-    Raspberry Pi MQTT Monitor ·
-    <a href="https://github.com/hjelev/rpi-mqtt-monitor" target="_blank" rel="noopener">GitHub</a> ·
-    <a href="https://github.com/hjelev/rpi-mqtt-monitor/releases" target="_blank" rel="noopener">Releases</a>
+    <div>
+      <span>Raspberry Pi MQTT Monitor</span>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor">GitHub</a>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor/releases">Releases</a>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor/issues">Report an issue</a>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor/blob/master/LICENSE">License</a>
+    </div>
   </footer>
 </body>
 </html>

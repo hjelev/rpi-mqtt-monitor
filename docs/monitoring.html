@@ -3,156 +3,174 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>What Gets Monitored · Raspberry Pi MQTT Monitor</title>
+  <title>What gets monitored · Raspberry Pi MQTT Monitor</title>
   <link rel="icon" type="image/png" href="images/logo_small.png" />
+  <link rel="preload" href="assets/fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="assets/styles.css" />
+  <script>try { var t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
   <script src="assets/nav.js" defer></script>
   <script defer src="https://m.masoko.net/core-util" data-website-id="cea85e2c-c730-4118-afeb-ab506840b885"></script>
 </head>
 <body>
+  <a class="skip-link" href="#content">Skip to content</a>
   <header class="site-header">
-    <button class="hamburger" aria-label="Toggle navigation">☰</button>
-    <a class="brand" href="index.html"><img class="brand-logo" src="images/logo_small.png" alt="" /> Raspberry Pi MQTT Monitor</a>
-    <span class="spacer"></span>
-    <a class="gh" href="https://github.com/hjelev/rpi-mqtt-monitor" target="_blank" rel="noopener">GitHub ↗</a>
+    <button class="icon-btn hamburger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v2H3zM3 11h18v2H3zM3 17h18v2H3z"/></svg></button>
+    <a class="brand" href="index.html"><img class="brand-logo" src="images/logo_small.png" width="97" height="82" alt="" /> Raspberry Pi MQTT Monitor</a>
+    <a class="header-link" href="installation.html">Docs</a>
+    <a class="header-link" href="changelog.html">Changelog</a>
+    <a class="header-link" href="https://github.com/hjelev/rpi-mqtt-monitor"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg> GitHub</a>
+    <button class="icon-btn theme-btn" type="button" hidden></button>
   </header>
 
   <div class="layout">
-    <aside class="sidebar">
-      <nav>
-        <div class="nav-title">Documentation</div>
-        <a href="index.html">Home</a>
-        <a href="monitoring.html" class="active">What Gets Monitored</a>
-        <a href="installation.html">Installation</a>
-        <a href="cli.html">CLI Reference</a>
-        <a href="configuration.html">Configuration</a>
-        <a href="home-assistant.html">Home Assistant</a>
-        <a href="external-sensors.html">External Sensors</a>
-        <a href="changelog.html">Changelog</a>
+    <aside class="sidebar" id="site-nav">
+      <nav aria-label="Documentation">
+        <h2>Get started</h2>
+        <ul>
+          <li><a href="installation.html">Installation</a></li>
+          <li><a href="monitoring.html" aria-current="page">What gets monitored</a></li>
+        </ul>
+        <h2>Set up</h2>
+        <ul>
+          <li><a href="configuration.html">Configuration</a></li>
+          <li><a href="home-assistant.html">Home Assistant</a></li>
+          <li><a href="external-sensors.html">External sensors</a></li>
+        </ul>
+        <h2>Reference</h2>
+        <ul>
+          <li><a href="cli.html">CLI reference</a></li>
+          <li><a href="changelog.html">Changelog</a></li>
+        </ul>
       </nav>
     </aside>
     <div class="backdrop"></div>
 
-    <main class="content">
-      <h1>What Gets Monitored</h1>
+    <main class="content" id="content">
+      <h1>What gets monitored</h1>
       <p>Each metric maps to a config key in <code>src/config.py</code>. Toggle them on or off to
         control which sensors are published to Home Assistant.</p>
 
-      <table>
+      <div class="table-wrap"><table>
         <thead>
           <tr><th>Metric</th><th>Config key</th><th>Default</th></tr>
         </thead>
         <tbody>
-          <tr><td>CPU load</td><td><code>cpu_load</code></td><td>enabled</td></tr>
-          <tr><td>CPU temperature</td><td><code>cpu_temp</code></td><td>enabled</td></tr>
-          <tr><td>Used disk space</td><td><code>used_space</code></td><td>enabled</td></tr>
-          <tr><td>Used disk space on extra paths/drives</td><td><code>used_space_paths</code></td><td>disabled</td></tr>
-          <tr><td>Free space and total size (GiB) of each monitored disk</td><td><code>used_space_details</code></td><td>disabled</td></tr>
-          <tr><td>LAN throughput to other hosts (iperf3, Mbit/s)</td><td><code>iperf3_targets</code></td><td>disabled</td></tr>
-          <tr><td>Memory usage</td><td><code>memory</code></td><td>enabled</td></tr>
-          <tr><td>Uptime (timestamp)</td><td><code>uptime</code></td><td>enabled</td></tr>
-          <tr><td>Uptime (seconds)</td><td><code>uptime_seconds</code></td><td>disabled</td></tr>
-          <tr><td>Network data sent/received</td><td><code>net_io</code></td><td>enabled</td></tr>
-          <tr><td>Swap usage</td><td><code>swap</code></td><td>disabled</td></tr>
-          <tr><td>CPU clock speed</td><td><code>sys_clock_speed</code></td><td>disabled</td></tr>
-          <tr><td>CPU voltage</td><td><code>voltage</code></td><td>disabled</td></tr>
-          <tr><td>WiFi signal quality (%)</td><td><code>wifi_signal</code></td><td>disabled</td></tr>
-          <tr><td>WiFi signal strength (dBm)</td><td><code>wifi_signal_dbm</code></td><td>disabled</td></tr>
-          <tr><td>Local IPv4 address</td><td><code>local_ipv4</code></td><td>disabled</td></tr>
-          <tr><td>Local IPv6 address</td><td><code>local_ipv6</code></td><td>disabled</td></tr>
-          <tr><td>External IPv4 address</td><td><code>external_ipv4</code></td><td>disabled</td></tr>
-          <tr><td>External IPv6 address</td><td><code>external_ipv6</code></td><td>disabled</td></tr>
-          <tr><td>APC UPS status (needs <code>apcupsd</code>)</td><td><code>ups_status</code></td><td>disabled</td></tr>
-          <tr><td>APC UPS battery charge (%)</td><td><code>ups_bcharge</code></td><td>disabled</td></tr>
-          <tr><td>APC UPS runtime remaining (min)</td><td><code>ups_timeleft</code></td><td>disabled</td></tr>
-          <tr><td>Logged-in users</td><td><code>user_sessions</code></td><td>disabled</td></tr>
-          <tr><td>RPi 5 fan speed</td><td><code>rpi5_fan_speed</code></td><td>disabled</td></tr>
-          <tr><td>RPi power/throttle status</td><td><code>rpi_power_status</code></td><td>disabled</td></tr>
-          <tr><td>HDD/SSD temperature</td><td><code>drive_temps</code></td><td>disabled</td></tr>
-          <tr><td>SSD SMART status</td><td><code>ssd_health</code></td><td>disabled</td></tr>
-          <tr><td>SSD wear / life used (%)</td><td><code>ssd_health</code></td><td>disabled</td></tr>
-          <tr><td>SSD power-on hours</td><td><code>ssd_health</code></td><td>disabled</td></tr>
-          <tr><td>SSD data written (TB)</td><td><code>ssd_health</code></td><td>disabled</td></tr>
-          <tr><td>APT updates available</td><td><code>apt_updates</code></td><td>disabled</td></tr>
-          <tr><td>Intel GPU render busy (%)</td><td><code>intel_gpu_render</code></td><td>disabled</td></tr>
-          <tr><td>Intel GPU video busy (%)</td><td><code>intel_gpu_video</code></td><td>disabled</td></tr>
-          <tr><td>Intel GPU frequency (MHz)</td><td><code>intel_gpu_freq</code></td><td>disabled</td></tr>
-          <tr><td>Intel GPU power (W)</td><td><code>intel_gpu_power</code></td><td>disabled</td></tr>
-          <tr><td>NVIDIA GPU utilization (%)</td><td><code>nvidia_gpu_util</code></td><td>disabled</td></tr>
-          <tr><td>NVIDIA GPU memory (%)</td><td><code>nvidia_gpu_mem</code></td><td>disabled</td></tr>
-          <tr><td>NVIDIA GPU frequency (MHz)</td><td><code>nvidia_gpu_freq</code></td><td>disabled</td></tr>
-          <tr><td>NVIDIA GPU power (W)</td><td><code>nvidia_gpu_power</code></td><td>disabled</td></tr>
-          <tr><td>NVIDIA GPU temperature (°C)</td><td><code>nvidia_gpu_temp</code></td><td>disabled</td></tr>
-          <tr><td>AMD GPU utilization (%)</td><td><code>amd_gpu_util</code></td><td>disabled</td></tr>
-          <tr><td>AMD GPU memory (%)</td><td><code>amd_gpu_mem</code></td><td>disabled</td></tr>
-          <tr><td>AMD GPU frequency (MHz)</td><td><code>amd_gpu_freq</code></td><td>disabled</td></tr>
-          <tr><td>AMD GPU power (W)</td><td><code>amd_gpu_power</code></td><td>disabled</td></tr>
-          <tr><td>AMD GPU temperature (°C)</td><td><code>amd_gpu_temp</code></td><td>disabled</td></tr>
-          <tr><td>Script update available</td><td><code>git_update</code></td><td>enabled</td></tr>
-          <tr><td>External sensors</td><td><code>ext_sensors</code></td><td>disabled</td></tr>
+          <tr><td>CPU load</td><td><code>cpu_load</code></td><td class="on">enabled</td></tr>
+          <tr><td>CPU temperature</td><td><code>cpu_temp</code></td><td class="on">enabled</td></tr>
+          <tr><td>Used disk space</td><td><code>used_space</code></td><td class="on">enabled</td></tr>
+          <tr><td>Used disk space on extra paths/drives</td><td><code>used_space_paths</code></td><td class="off">disabled</td></tr>
+          <tr><td>Free space and total size (GiB) of each monitored disk</td><td><code>used_space_details</code></td><td class="off">disabled</td></tr>
+          <tr><td>LAN throughput to other hosts (iperf3, Mbit/s)</td><td><code>iperf3_targets</code></td><td class="off">disabled</td></tr>
+          <tr><td>Memory usage</td><td><code>memory</code></td><td class="on">enabled</td></tr>
+          <tr><td>Uptime (timestamp)</td><td><code>uptime</code></td><td class="on">enabled</td></tr>
+          <tr><td>Uptime (seconds)</td><td><code>uptime_seconds</code></td><td class="off">disabled</td></tr>
+          <tr><td>Network data sent/received</td><td><code>net_io</code></td><td class="on">enabled</td></tr>
+          <tr><td>Swap usage</td><td><code>swap</code></td><td class="off">disabled</td></tr>
+          <tr><td>CPU clock speed</td><td><code>sys_clock_speed</code></td><td class="off">disabled</td></tr>
+          <tr><td>CPU voltage</td><td><code>voltage</code></td><td class="off">disabled</td></tr>
+          <tr><td>WiFi signal quality (%)</td><td><code>wifi_signal</code></td><td class="off">disabled</td></tr>
+          <tr><td>WiFi signal strength (dBm)</td><td><code>wifi_signal_dbm</code></td><td class="off">disabled</td></tr>
+          <tr><td>Local IPv4 address</td><td><code>local_ipv4</code></td><td class="off">disabled</td></tr>
+          <tr><td>Local IPv6 address</td><td><code>local_ipv6</code></td><td class="off">disabled</td></tr>
+          <tr><td>External IPv4 address</td><td><code>external_ipv4</code></td><td class="off">disabled</td></tr>
+          <tr><td>External IPv6 address</td><td><code>external_ipv6</code></td><td class="off">disabled</td></tr>
+          <tr><td>APC UPS status (needs <code>apcupsd</code>)</td><td><code>ups_status</code></td><td class="off">disabled</td></tr>
+          <tr><td>APC UPS battery charge (%)</td><td><code>ups_bcharge</code></td><td class="off">disabled</td></tr>
+          <tr><td>APC UPS runtime remaining (min)</td><td><code>ups_timeleft</code></td><td class="off">disabled</td></tr>
+          <tr><td>Logged-in users</td><td><code>user_sessions</code></td><td class="off">disabled</td></tr>
+          <tr><td>RPi 5 fan speed</td><td><code>rpi5_fan_speed</code></td><td class="off">disabled</td></tr>
+          <tr><td>RPi power/throttle status</td><td><code>rpi_power_status</code></td><td class="off">disabled</td></tr>
+          <tr><td>HDD/SSD temperature</td><td><code>drive_temps</code></td><td class="off">disabled</td></tr>
+          <tr><td>SSD SMART status</td><td><code>ssd_health</code></td><td class="off">disabled</td></tr>
+          <tr><td>SSD wear / life used (%)</td><td><code>ssd_health</code></td><td class="off">disabled</td></tr>
+          <tr><td>SSD power-on hours</td><td><code>ssd_health</code></td><td class="off">disabled</td></tr>
+          <tr><td>SSD data written (TB)</td><td><code>ssd_health</code></td><td class="off">disabled</td></tr>
+          <tr><td>APT updates available</td><td><code>apt_updates</code></td><td class="off">disabled</td></tr>
+          <tr><td>Intel GPU render busy (%)</td><td><code>intel_gpu_render</code></td><td class="off">disabled</td></tr>
+          <tr><td>Intel GPU video busy (%)</td><td><code>intel_gpu_video</code></td><td class="off">disabled</td></tr>
+          <tr><td>Intel GPU frequency (MHz)</td><td><code>intel_gpu_freq</code></td><td class="off">disabled</td></tr>
+          <tr><td>Intel GPU power (W)</td><td><code>intel_gpu_power</code></td><td class="off">disabled</td></tr>
+          <tr><td>NVIDIA GPU utilization (%)</td><td><code>nvidia_gpu_util</code></td><td class="off">disabled</td></tr>
+          <tr><td>NVIDIA GPU memory (%)</td><td><code>nvidia_gpu_mem</code></td><td class="off">disabled</td></tr>
+          <tr><td>NVIDIA GPU frequency (MHz)</td><td><code>nvidia_gpu_freq</code></td><td class="off">disabled</td></tr>
+          <tr><td>NVIDIA GPU power (W)</td><td><code>nvidia_gpu_power</code></td><td class="off">disabled</td></tr>
+          <tr><td>NVIDIA GPU temperature (°C)</td><td><code>nvidia_gpu_temp</code></td><td class="off">disabled</td></tr>
+          <tr><td>AMD GPU utilization (%)</td><td><code>amd_gpu_util</code></td><td class="off">disabled</td></tr>
+          <tr><td>AMD GPU memory (%)</td><td><code>amd_gpu_mem</code></td><td class="off">disabled</td></tr>
+          <tr><td>AMD GPU frequency (MHz)</td><td><code>amd_gpu_freq</code></td><td class="off">disabled</td></tr>
+          <tr><td>AMD GPU power (W)</td><td><code>amd_gpu_power</code></td><td class="off">disabled</td></tr>
+          <tr><td>AMD GPU temperature (°C)</td><td><code>amd_gpu_temp</code></td><td class="off">disabled</td></tr>
+          <tr><td>Script update available</td><td><code>git_update</code></td><td class="on">enabled</td></tr>
+          <tr><td>External sensors</td><td><code>ext_sensors</code></td><td class="off">disabled</td></tr>
         </tbody>
-      </table>
+      </table></div>
 
       <h2 id="notes">Notes</h2>
 
-      <blockquote>
-        <p><strong>Update sensors.</strong> <code>git_update</code> and <code>apt_updates</code> need
-          the systemd service and MQTT.</p>
-      </blockquote>
+      <h3 id="update-sensors">Update sensors</h3>
+      <p><code>git_update</code> and <code>apt_updates</code> need
+        the systemd service and MQTT.</p>
 
-      <blockquote>
-        <p><strong>GPU sensors.</strong> The installer autodetects your GPU vendor and enables the
-          matching sensors.</p>
-        <ul>
-          <li><strong>Intel</strong> uses <code>intel-gpu-tools</code> (<code>intel_gpu_top</code>);
-            it requires root, so values only populate when running as the systemd service.</li>
-          <li><strong>NVIDIA</strong> uses the native <code>pynvml</code> library
-            (<code>nvidia-ml-py</code>) and the NVIDIA driver — no root required.</li>
-          <li><strong>AMD</strong> reads <code>sysfs</code> (<code>/sys/class/drm</code>, in-kernel
-            <code>amdgpu</code> driver) with no extra tools — no root required.</li>
-        </ul>
-      </blockquote>
+      <h3 id="gpu-sensors">GPU sensors</h3>
+      <p>The installer autodetects your GPU vendor and enables the
+        matching sensors.</p>
+      <ul>
+        <li><strong>Intel</strong> uses <code>intel-gpu-tools</code> (<code>intel_gpu_top</code>);
+          it requires root, so values only populate when running as the systemd service.</li>
+        <li><strong>NVIDIA</strong> uses the native <code>pynvml</code> library
+          (<code>nvidia-ml-py</code>) and the NVIDIA driver — no root required.</li>
+        <li><strong>AMD</strong> reads <code>sysfs</code> (<code>/sys/class/drm</code>, in-kernel
+          <code>amdgpu</code> driver) with no extra tools — no root required.</li>
+      </ul>
 
-      <blockquote>
-        <p><strong>CPU temperature.</strong> The reading comes from a <code>psutil</code> sensor whose key
-          varies by board. Set <code>cpu_thermal_zone</code> to the right key — run
-          <code>rpi-mqtt-monitor --config</code>, select <code>cpu_thermal_zone</code>, and pick from the
-          sensors detected live on your machine (e.g. <code>soc_thermal</code> on a Rock64). If the
-          configured key is unknown, the first available sensor is used automatically.</p>
-      </blockquote>
+      <h3 id="cpu-temperature">CPU temperature</h3>
+      <p>The reading comes from a <code>psutil</code> sensor whose key
+        varies by board. Set <code>cpu_thermal_zone</code> to the right key — run
+        <code>rpi-mqtt-monitor --config</code>, select <code>cpu_thermal_zone</code>, and pick from the
+        sensors detected live on your machine (e.g. <code>soc_thermal</code> on a Rock64). If the
+        configured key is unknown, the first available sensor is used automatically.</p>
 
-      <blockquote>
-        <p><strong>CPU voltage.</strong> On a Raspberry Pi this reads <code>vcgencmd measure_volts</code>.
-          On other hosts (e.g. x86 / Ubuntu) it falls back to a <code>Vcore</code> reading from
-          <code>hwmon</code> (lm-sensors), which requires a supported Super-I/O driver — install
-          <code>lm-sensors</code> and run <code>sensors-detect</code>; if <code>sensors</code> then shows
-          a <code>Vcore</code> line it is picked up automatically. Many x86 boxes (especially no-name
-          mini-PCs) have no Super-I/O voltage chip at all, so CPU voltage is simply unavailable there.
-          In that case the sensor reports no value (rather than a misleading <code>0&nbsp;V</code>);
-          either disable <code>voltage</code> or set <code>use_availability = True</code> for an explicit
-          "unavailable" state in Home Assistant.</p>
-      </blockquote>
+      <h3 id="cpu-voltage">CPU voltage</h3>
+      <p>On a Raspberry Pi this reads <code>vcgencmd measure_volts</code>.
+        On other hosts (e.g. x86 / Ubuntu) it falls back to a <code>Vcore</code> reading from
+        <code>hwmon</code> (lm-sensors), which requires a supported Super-I/O driver — install
+        <code>lm-sensors</code> and run <code>sensors-detect</code>; if <code>sensors</code> then shows
+        a <code>Vcore</code> line it is picked up automatically. Many x86 boxes (especially no-name
+        mini-PCs) have no Super-I/O voltage chip at all, so CPU voltage is simply unavailable there.
+        In that case the sensor reports no value (rather than a misleading <code>0&nbsp;V</code>);
+        either disable <code>voltage</code> or set <code>use_availability = True</code> for an explicit
+        "unavailable" state in Home Assistant.</p>
 
-      <blockquote>
-        <p><strong>SSD health.</strong> The installer autodetects non-rotating drives
-          (<strong>NVMe</strong> and <strong>SATA SSDs</strong>) and offers to install
-          <code>smartmontools</code> and enable the <code>ssd_health</code> sensors.</p>
-        <ul>
-          <li><code>smartctl</code> needs root, so values populate when running as the systemd
-            service, or in cron mode via the passwordless <code>sudoers</code> drop-in the installer
-            adds for <code>smartctl</code>.</li>
-          <li><strong>NVMe</strong> metrics come from the uniform SMART health log; <strong>SATA</strong>
-            wear and data-written are read from the vendor attribute table and are best-effort
-            (they vary by manufacturer).</li>
-        </ul>
-      </blockquote>
+      <h3 id="ssd-health">SSD health</h3>
+      <p>The installer autodetects non-rotating drives
+        (<strong>NVMe</strong> and <strong>SATA SSDs</strong>) and offers to install
+        <code>smartmontools</code> and enable the <code>ssd_health</code> sensors.</p>
+      <ul>
+        <li><code>smartctl</code> needs root, so values populate when running as the systemd
+          service, or in cron mode via the passwordless <code>sudoers</code> drop-in the installer
+          adds for <code>smartctl</code>.</li>
+        <li><strong>NVMe</strong> metrics come from the uniform SMART health log; <strong>SATA</strong>
+          wear and data-written are read from the vendor attribute table and are best-effort
+          (they vary by manufacturer).</li>
+      </ul>
+
+      <nav class="pager" aria-label="Previous and next page">
+        <a rel="prev" href="installation.html"><span>Previous</span>Installation</a>
+        <a rel="next" href="configuration.html"><span>Next</span>Configuration</a>
+      </nav>
     </main>
+
+    <nav class="toc" aria-label="On this page"></nav>
   </div>
 
   <footer class="site-footer">
-    Raspberry Pi MQTT Monitor ·
-    <a href="https://github.com/hjelev/rpi-mqtt-monitor" target="_blank" rel="noopener">GitHub</a> ·
-    <a href="https://github.com/hjelev/rpi-mqtt-monitor/releases" target="_blank" rel="noopener">Releases</a>
+    <div>
+      <span>Raspberry Pi MQTT Monitor</span>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor">GitHub</a>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor/releases">Releases</a>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor/issues">Report an issue</a>
+      <a href="https://github.com/hjelev/rpi-mqtt-monitor/blob/master/LICENSE">License</a>
+    </div>
   </footer>
 </body>
 </html>
