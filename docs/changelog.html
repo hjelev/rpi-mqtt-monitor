@@ -36,6 +36,58 @@
     <main class="content">
       <h1>Changelog</h1>
 
+      <h2>v1.5.5 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-29)</span></h2>
+
+      <h3>🐛 Bug Fixes</h3>
+
+      <h4>Service</h4>
+      <ul>
+        <li><strong>The service could look active but send nothing</strong> after an error in one sensor. Bad sensor or disk entries are now skipped, failed cycles are retried, and the service restarts itself if a worker stops.</li>
+        <li><strong>One unreadable MQTT message stopped all buttons and commands</strong> until a restart.</li>
+        <li><strong>Lost messages and wrong status</strong> when two connections shared a client ID, or when the machine was suspended while publishing.</li>
+      </ul>
+
+      <h4>Installer and updater</h4>
+      <ul>
+        <li><strong>Failed updates no longer leave a half-updated installation</strong>. If packages can't be installed, or your local edits conflict with the new version, the updater goes back to the previous version and keeps your edits.</li>
+        <li><strong>Updating from Home Assistant left files owned by root</strong>, which made later updates from the shell fail. Affected installations are repaired by the next update.</li>
+        <li><strong>Passwords with quotes or backslashes</strong> are saved correctly by the installer.</li>
+        <li><strong>The installer stops with an error</strong> when the download, the virtual environment or the packages fail, instead of reporting success.</li>
+        <li><strong>Cron mode</strong>: sensors no longer expire between runs with intervals over 6 minutes, and only intervals that cron supports are accepted.</li>
+        <li><strong>Keeping <code>config.py</code> when reinstalling</strong> also keeps Home Assistant API mode.</li>
+        <li><strong>New installations</strong> no longer report an update that isn't there.</li>
+        <li><strong><code>config.py</code> keeps its permissions and owner</strong> when it is updated or edited with <code>--config</code>.</li>
+        <li><strong>Uninstalling with a downloaded copy of <code>remote_install.sh</code></strong> could delete the folder the copy was in. It now only removes an actual installation.</li>
+      </ul>
+
+      <h4>Configurator (<code>--config</code>)</h4>
+      <ul>
+        <li><strong><code>ext_sensors</code> and <code>output_filename</code> were replaced by <code>True</code></strong> when pressing Enter on them. <code>ext_sensors</code> is now read-only there, and <code>output_filename</code> is edited as text.</li>
+        <li><strong>Values containing <code>#</code> or a backslash</strong> are saved as typed.</li>
+      </ul>
+
+      <h4>Sensors</h4>
+      <ul>
+        <li><strong>SATA drive temperatures</strong> are now reported by <code>drive_temps</code>. Needs the <code>drivetemp</code> kernel module.</li>
+        <li><strong>Uptime was an hour off</strong> after a daylight saving change.</li>
+        <li><strong>Failed DS18B20 and SHT21 readings</strong> are no longer reported as -300 °C.</li>
+        <li><strong>External sensors work in Home Assistant API mode</strong>, with one entity per reading.</li>
+        <li><strong>Any characters work in external sensor names</strong>, including spaces and non-Latin letters. Disks, iperf3 targets and RFID readers with such names no longer overwrite each other.</li>
+        <li><strong><code>use_availability</code></strong> now also works for uptime, IP addresses, power, UPS, SSD health and display sensors.</li>
+        <li><strong>The update entity</strong> works with <code>git_update = False</code>.</li>
+        <li><strong>NVIDIA</strong>: one unsupported metric no longer hides the others.</li>
+        <li><strong>A disconnected RFID reader</strong> is detected and reconnected.</li>
+        <li><strong><code>group_messages</code></strong> now includes the UPS, NVIDIA, AMD, drive temperature, SSD health, user session and display values.</li>
+      </ul>
+
+      <h3>⚠️ Before you update</h3>
+      <ul>
+        <li>Home Assistant API mode: external sensors are now separate entities. The old combined <code>ext_sensors</code> entity gets no new values and can be deleted.</li>
+        <li><code>group_messages</code>: newly included values are added at the end of the message, only if they are enabled. Existing columns keep their place.</li>
+        <li>Home Assistant API mode without a host or token set: the service now restarts with an error in the log instead of sitting idle.</li>
+        <li>The updater improvements apply from the next update on, as this one is still installed by the old updater. If you run 1.5.2 or 1.5.3 with git older than 2.27, see the 1.5.4 notes first.</li>
+      </ul>
+
       <h2>v1.5.4 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-27)</span></h2>
 
       <h3>🐛 Bug Fixes</h3>

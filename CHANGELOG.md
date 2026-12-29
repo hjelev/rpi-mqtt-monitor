@@ -1,5 +1,68 @@
 # Changelog
 
+## v1.5.5 (2026-12-29)
+
+### 🐛 Bug Fixes
+
+#### Service
+- **The service could look active but send nothing** after an error in one sensor. Bad
+  sensor or disk entries are now skipped, failed cycles are retried, and the service
+  restarts itself if a worker stops.
+- **One unreadable MQTT message stopped all buttons and commands** until a restart.
+- **Lost messages and wrong status** when two connections shared a client ID, or when the
+  machine was suspended while publishing.
+
+#### Installer and updater
+- **Failed updates no longer leave a half-updated installation**. If packages can't be
+  installed, or your local edits conflict with the new version, the updater goes back to
+  the previous version and keeps your edits.
+- **Updating from Home Assistant left files owned by root**, which made later updates from
+  the shell fail. Affected installations are repaired by the next update.
+- **Passwords with quotes or backslashes** are saved correctly by the installer.
+- **The installer stops with an error** when the download, the virtual environment or the
+  packages fail, instead of reporting success.
+- **Cron mode**: sensors no longer expire between runs with intervals over 6 minutes, and
+  only intervals that cron supports are accepted.
+- **Keeping `config.py` when reinstalling** also keeps Home Assistant API mode.
+- **New installations** no longer report an update that isn't there.
+- **`config.py` keeps its permissions and owner** when it is updated or edited with
+  `--config`.
+- **Uninstalling with a downloaded copy of `remote_install.sh`** could delete the folder
+  the copy was in. It now only removes an actual installation.
+
+#### Configurator (`--config`)
+- **`ext_sensors` and `output_filename` were replaced by `True`** when pressing Enter on
+  them. `ext_sensors` is now read-only there, and `output_filename` is edited as text.
+- **Values containing `#` or a backslash** are saved as typed.
+
+#### Sensors
+- **SATA drive temperatures** are now reported by `drive_temps`. Needs the `drivetemp`
+  kernel module (#288).
+- **Uptime was an hour off** after a daylight saving change (#287).
+- **Failed DS18B20 and SHT21 readings** are no longer reported as -300 °C.
+- **External sensors work in Home Assistant API mode**, with one entity per reading.
+- **Any characters work in external sensor names**, including spaces and non-Latin letters.
+  Disks, iperf3 targets and RFID readers with such names no longer overwrite each other.
+- **`use_availability`** now also works for uptime, IP addresses, power, UPS, SSD health
+  and display sensors.
+- **The update entity** works with `git_update = False`.
+- **NVIDIA**: one unsupported metric no longer hides the others.
+- **A disconnected RFID reader** is detected and reconnected.
+- **`group_messages`** now includes the UPS, NVIDIA, AMD, drive temperature, SSD health,
+  user session and display values.
+
+### ⚠️ Before you update
+
+- Home Assistant API mode: external sensors are now separate entities. The old combined
+  `ext_sensors` entity gets no new values and can be deleted.
+- `group_messages`: newly included values are added at the end of the message, only if
+  they are enabled. Existing columns keep their place.
+- Home Assistant API mode without a host or token set: the service now restarts with an
+  error in the log instead of sitting idle.
+- The updater improvements apply from the next update on, as this one is still installed
+  by the old updater. If you run 1.5.2 or 1.5.3 with git older than 2.27, see the 1.5.4
+  notes first.
+
 ## v1.5.4 (2026-12-27)
 
 ### 🐛 Bug Fixes
