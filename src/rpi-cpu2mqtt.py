@@ -591,10 +591,11 @@ def check_uptime(format):
     try:
         if format == 'timestamp':
             full_cmd = "uptime -s"
-            tz_cmd = "date +%z"
-            tz_str = subprocess.Popen(tz_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0].decode('utf-8').strip()
             timestamp_str = subprocess.Popen(full_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0].decode('utf-8').strip()
             timestamp = datetime.strptime(timestamp_str, '%Y-%m-%d %H:%M:%S')
+            # Offset at boot time: it differs from the current one after a daylight saving change
+            tz_cmd = "date -d '" + timestamp_str + "' +%z"
+            tz_str = subprocess.Popen(tz_cmd, shell=True, stdout=subprocess.PIPE).communicate()[0].decode('utf-8').strip()
             iso_timestamp = timestamp.isoformat() + tz_str  # Append correct offset to indicate `local` time
             return iso_timestamp
         else:
