@@ -45,6 +45,7 @@ ask()          { printf "  ${CYAN}→${R}  %s" "$1"; }
 # Set to 1 by features that only work under the systemd service (display control,
 # Intel GPU monitoring) so the scheduling step can recommend the service over cron.
 service_recommended=0
+SERVICE_FILE=/etc/systemd/system/rpi-mqtt-monitor.service
 
 # ── Prerequisites ─────────────────────────────────────────────
 find_python() {
@@ -87,7 +88,10 @@ create_venv() {
         print_green "Found: python3-venv"
     fi
 
-    ${python} -m venv rpi_mon_env
+    if ! ${python} -m venv rpi_mon_env; then
+        print_err "Could not create the virtual environment, see the messages above."
+        exit 1
+    fi
     print_green "Virtual environment created"
 
     source rpi_mon_env/bin/activate
@@ -101,7 +105,10 @@ create_venv() {
 
 install_requirements() {
     printm "Installing requirements"
-    $pip_run install -r requirements.txt
+    if ! $pip_run install -r requirements.txt; then
+        print_err "Could not install the required Python packages. Check your network connection and run install.sh again."
+        exit 1
+    fi
     print_green "Requirements installed"
     deactivate
     print_green "Virtual environment deactivated"
@@ -445,6 +452,21 @@ hass_api_configuration() {
     finish_message="Home Assistant API"
 }
 
+# Set the connection mode from a config.py that is kept: the API if the current service
+# or cron job uses it, or if only the API is configured.
+detect_connection() {
+    hass_api=""
+    finish_message="MQTT broker"
+    if grep -qs -e '--hass_api' "$SERVICE_FILE" \
+        || crontab -l 2>/dev/null | grep 'rpi-cpu2mqtt.py' | grep -q -e '--hass_api' \
+        || { grep -q '^mqtt_host = .ip address or host.' src/config.py \
+             && ! grep -q '^hass_host = .your_hass_host.' src/config.py; }; then
+        hass_api=" --hass_api"
+        finish_message="Home Assistant API"
+    fi
+    print_info "Keeping src/config.py (sends to your ${finish_message})"
+}
+
 update_config() {
     if [ -f src/config.py ]; then
         ask "src/config.py already exists. Replace it? [y/N] "
@@ -452,7 +474,7 @@ update_config() {
         printf "\n"
         case $yn in
             [Yy]*) ;;
-            *) return ;;
+            *) detect_connection; return ;;
         esac
     fi
 
@@ -484,13 +506,21 @@ update_config() {
 
     print_green "config.py updated with provided settings"
 
-    local_version=$(git describe --tags 2>/dev/null || echo "")
+    # Only the tag: the update check compares it with the newest one.
+    local_version=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
     if [ -n "$local_version" ]; then
-        sed -i "s/version = .*/version = '${local_version}'/" src/config.py
+        sed -i "s/^version = .*/version = '${local_version}'/" src/config.py
     fi
 }
 
 # ── Scheduling ────────────────────────────────────────────────
+# Tell the script how often it runs. Sensors expire in Home Assistant after three times
+# this interval, so it must match in cron mode too.
+set_interval() {
+    [[ "$1" =~ ^[0-9]+$ ]] || return
+    sed -i -E "s/^service_sleep_time = [0-9]+/service_sleep_time = $((10#$1))/" src/config.py
+}
+
 set_cron() {
     printm "Setting up cron job"
     cwd=$(pwd)
@@ -509,6 +539,7 @@ set_cron() {
         print_info "Adding to crontab: ${entry}"
         echo "$entry" >> tempcron
         crontab tempcron
+        if [[ "$MIN" =~ ^[0-9]+$ ]]; then set_interval $(( 10#$MIN * 60 )); fi
         print_green "Cron job created (runs every ${MIN} minute(s))"
     fi
     rm -f tempcron
@@ -531,7 +562,7 @@ set_service() {
     read MIN
     printf "\n"
     if [ -z "$MIN" ]; then MIN=120; fi
-    sed -i "s/service_sleep_time = 120/service_sleep_time = ${MIN}/" src/config.py
+    set_interval "$MIN"
 
     cwd=$(pwd)
     user=$(whoami)

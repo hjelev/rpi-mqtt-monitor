@@ -16,6 +16,7 @@ import curses
 import io
 import os
 import re
+import stat
 import tokenize
 import warnings
 
@@ -235,6 +236,19 @@ def merge_current_values(settings, current):
             s.original_text = s.value_text
 
 
+def _replace_file(path, text):
+    """Replace path with text atomically, so a crash can't leave it truncated. Keeps its
+    owner and permissions: config.py holds passwords."""
+    old = os.stat(path)
+    tmp = path + '.tmp'
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+        f.write(text)
+    if os.geteuid() == 0:
+        os.chown(tmp, old.st_uid, old.st_gid)
+    os.chmod(tmp, stat.S_IMODE(old.st_mode))
+    os.replace(tmp, path)
+
+
 def write_back(config_path, changes):
     """Apply {key: new_value_text} to config.py, preserving everything else.
 
@@ -264,10 +278,7 @@ def write_back(config_path, changes):
             lines[-1] = lines[-1] + '\n'
         lines.extend(appended)
 
-    tmp = config_path + '.tmp'
-    with open(tmp, 'w') as f:
-        f.writelines(lines)
-    os.replace(tmp, config_path)
+    _replace_file(config_path, ''.join(lines))
 
 
 class ConfiguratorUI:

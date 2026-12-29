@@ -1,5 +1,7 @@
 """Updater regressions. Run with python -m unittest discover tests."""
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -51,14 +53,15 @@ class RequirementsTests(unittest.TestCase):
         self.assertEqual(progress, [0, 30])
 
     def test_conflicts_abort_before_installing_dependencies(self):
+        head = subprocess.CompletedProcess([], 0, stdout="abc123\n", stderr="")
         pull = subprocess.CompletedProcess([], 0, stdout="Applied autostash.", stderr="")
         conflict = subprocess.CompletedProcess([], 0, stdout="src/config.py.example\n", stderr="")
         with patch.object(updater, "ensure_git_safe_directory"), \
-                patch.object(updater.subprocess, "run", side_effect=[pull, conflict]) as run, \
+                patch.object(updater.subprocess, "run", side_effect=[head, pull, conflict]) as run, \
                 patch.object(updater, "install_requirements") as install:
             self.assertFalse(updater.do_update("/tmp/repo/src"))
         install.assert_not_called()
-        self.assertEqual(run.call_args_list[0].args[0][-4:],
+        self.assertEqual(run.call_args_list[1].args[0][-4:],
                          ["-c", "merge.autoStash=true", "pull", "--ff-only"])
 
 
@@ -102,6 +105,73 @@ class GitIntegrationTests(unittest.TestCase):
                 self.assertTrue(updater.do_update(str(checkout)))
             self.assertEqual(local.read_text(), "setting = True\n")
             self.assertTrue((checkout / "release.txt").exists())
+
+    def test_failed_dependencies_go_back_to_the_previous_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            origin = Path(directory) / "origin"
+            checkout = Path(directory) / "checkout"
+            origin.mkdir()
+            self.git("init", cwd=origin)
+            (origin / "code.py").write_text("old\n")
+            (origin / "local.txt").write_text("default\n")
+            self.git("add", ".", cwd=origin)
+            self.git("commit", "-m", "initial", cwd=origin)
+            self.git("clone", str(origin), str(checkout), cwd=origin)
+            before = self.git("rev-parse", "HEAD", cwd=checkout)
+            (checkout / "local.txt").write_text("edited\n")
+            (origin / "code.py").write_text("new\n")
+            self.git("commit", "-am", "release", cwd=origin)
+            with patch.object(updater, "ensure_git_safe_directory"), \
+                    patch.object(updater, "install_requirements", return_value=False):
+                self.assertFalse(updater.do_update(str(checkout)))
+            self.assertEqual(self.git("rev-parse", "HEAD", cwd=checkout), before)
+            self.assertEqual((checkout / "code.py").read_text(), "old\n")
+            self.assertEqual((checkout / "local.txt").read_text(), "edited\n")
+
+
+class FileOwnerTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "repo"
+        (self.root / ".git" / "objects").mkdir(parents=True)
+        (self.root / "src").mkdir()
+        self.config = self.root / "src" / "config.py"
+        self.config.write_text('version = "1"\nqos = 1\n')
+
+    def test_config_keeps_its_permissions(self):
+        for mode in (0o600, 0o644):
+            self.config.chmod(mode)
+            with redirect_stdout(io.StringIO()):
+                updater.update_config_version("2", str(self.config.parent))
+            self.assertEqual(self.config.stat().st_mode & 0o777, mode)
+            self.assertEqual(self.config.read_text(), 'version = "2"\nqos = 1\n')
+
+    def test_only_files_of_root_are_given_to_the_user(self):
+        root_owned = {str(self.root / ".git" / "objects"), str(self.config)}
+        real_lstat = os.lstat
+
+        def lstat(path, **kwargs):
+            info = list(real_lstat(path, **kwargs))
+            info[4] = 0 if str(path) in root_owned else 1000  # st_uid
+            return os.stat_result(info)
+        owner = types.SimpleNamespace(st_uid=1234, st_gid=1235)
+        with patch.object(updater.os, "geteuid", return_value=0), \
+                patch.object(updater.os, "stat", return_value=owner), \
+                patch.object(updater.os, "lstat", lstat), \
+                patch.object(updater.os.path, "exists", return_value=True), \
+                patch.object(updater.os, "chown") as chown:
+            updater.restore_ownership(str(self.root / "src"))
+        self.assertEqual({c.args for c in chown.call_args_list},
+                         {(path, 1234, 1235) for path in root_owned})
+        self.assertTrue(all(c.kwargs == {"follow_symlinks": False} for c in chown.call_args_list))
+
+    def test_ownership_is_restored_after_a_failed_update_too(self):
+        with patch.object(updater, "_do_update", side_effect=OSError), \
+                patch.object(updater, "restore_ownership") as restore, \
+                self.assertRaises(OSError):
+            updater.do_update("/tmp/repo/src")
+        restore.assert_called_once_with("/tmp/repo/src")
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ import re
 import html
 import uuid
 import glob
+import hashlib
 import requests
 import configparser
 import psutil
@@ -80,6 +81,34 @@ def _slugify(text):
     turn a user-supplied disk name into a topic-safe sensor key."""
     s = re.sub(r'[^a-z0-9]+', '_', str(text).strip().lower()).strip('_')
     return s or 'disk'
+
+
+def _short_hash(text):
+    return hashlib.sha256(str(text).encode("utf-8")).hexdigest()[:6]
+
+
+def _unique_slugs(names):
+    """One slug per name. Names that only differ in characters a slug can't hold (e.g.
+    Cyrillic ones) get a hash added, except the first, which keeps the plain slug."""
+    slugs = []
+    for name in names:
+        slug = _slugify(name)
+        if slug in slugs:
+            slug += "_" + _short_hash(name)
+        slugs.append(slug)
+    return slugs
+
+
+def _object_id(name):
+    """name for use in a discovery topic, where Home Assistant only accepts
+    [a-zA-Z0-9_-]. A changed name gets a hash, so that two names can't end up equal."""
+    safe = re.sub(r'[^a-zA-Z0-9_-]', '_', name)
+    return name if safe == name else safe + "_" + _short_hash(name)
+
+
+def _state_name(name):
+    """name for use in a state topic: anything but the MQTT wildcards is fine."""
+    return _object_id(name) if re.search(r'[#+]', name) else name
 
 
 def check_used_space(path):
@@ -291,9 +320,10 @@ def run_iperf3_test(host, port=None, duration=5, reverse=False):
 
 def _iperf3_label(slug):
     """The configured name of the iperf3 target with this slug, for display."""
-    for t in getattr(config, "iperf3_targets", None) or []:
-        if _slugify(t.get("name") or t.get("host")) == slug:
-            return str(t.get("name") or t.get("host"))
+    names = [str(t.get("name") or t.get("host")) for t in getattr(config, "iperf3_targets", None) or []]
+    for name, name_slug in zip(names, _unique_slugs(names)):
+        if name_slug == slug:
+            return name
     return slug.replace('_', ' ').title()
 
 
@@ -304,7 +334,7 @@ def check_iperf3_throughput():
     targets = getattr(config, "iperf3_targets", None) or []
     interval = getattr(config, "iperf3_interval", 3600)
     duration = getattr(config, "iperf3_duration", 5)
-    slugs = [_slugify(t.get("name") or t.get("host")) for t in targets]
+    slugs = _unique_slugs([t.get("name") or t.get("host") for t in targets])
 
     cache_file = _iperf3_cache_path()
     try:
@@ -418,6 +448,12 @@ rfid_reader_ok = {}
 rfid_scanners_started = False
 
 
+def _rfid_slug(name):
+    """Slug of a reader's name, unique among the configured readers."""
+    names = [item[0] for item in (config.ext_sensors or []) if item[1] == "mfrc522"]
+    return dict(zip(reversed(names), reversed(_unique_slugs(names)))).get(name, _slugify(name))
+
+
 def _rfid_reader(item):
     """Open and initialise the reader of an ext_sensors mfrc522 entry."""
     import mfrc522
@@ -433,7 +469,7 @@ def _rfid_reader(item):
 
 def read_rfid_once(item):
     """One-shot read (non-service runs): the UID of the tag on the reader, or None."""
-    slug = _slugify(item[0])
+    slug = _rfid_slug(item[0])
     try:
         reader = _rfid_reader(item)
     except Exception as e:
@@ -450,7 +486,7 @@ def read_rfid_once(item):
 
 
 def rfid_topic(item, suffix=""):
-    return f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/mfrc522_{_slugify(item[0])}{suffix}"
+    return f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/mfrc522_{_rfid_slug(item[0])}{suffix}"
 
 
 def publish_rfid_scan(mqtt_client, item, uid):
@@ -465,7 +501,7 @@ def publish_rfid_scan(mqtt_client, item, uid):
 
 def publish_rfid_reader(mqtt_client, item):
     """Discovery, availability and last tag of one reader (every publish cycle)."""
-    slug = _slugify(item[0])
+    slug = _rfid_slug(item[0])
     if config.discovery_messages:
         mqtt_client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_mfrc522_{slug}/config",
                             config_json('mfrc522', device=item[0]), qos=config.qos)
@@ -484,7 +520,7 @@ def rfid_scan_loop(item):
     """Service mode: poll one reader and publish every tag presented to it.
     Re-opens the reader after errors (e.g. loose wiring)."""
     import mfrc522
-    slug = _slugify(item[0])
+    slug = _rfid_slug(item[0])
 
     def on_scan(uid):
         item[3] = uid
@@ -1199,7 +1235,7 @@ def print_measured_values(monitored_values):
 
     if "used_space_paths" in monitored_values:
         for name, used in (monitored_values["used_space_paths"] or {}).items():
-            lines.append(_row(f"{name.replace('_',' ').title()} Disk",
+            lines.append(_row(f"{_disk_label(name)} Disk",
                               f"{_bar(used, warn=70, crit=90)}  {_cpct(used, '%', 70, 90)}"
                               f"{_disk_size_text(details, '_' + name)}"))
 
@@ -1215,7 +1251,7 @@ def print_measured_values(monitored_values):
     if "ext_sensors" in monitored_values:
         for item in (monitored_values["ext_sensors"] or []):
             if item[1] == "mfrc522":
-                ok = rfid_reader_ok.get(_slugify(item[0]))
+                ok = rfid_reader_ok.get(_rfid_slug(item[0]))
                 value = (f"{YELLOW}not detected{R}" if not ok else
                          f"{WHITE}{item[3]}{R}" if item[3] else f"{WHITE}no tag{R}")
                 lines.append(_row(f"RFID {item[0]}", value))
@@ -1328,12 +1364,12 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:harddisk", get_translation("disk_usage"), "%", None, "measurement")
     elif what_config.startswith(("disk_free", "disk_total")):
         kind = "disk_free" if what_config.startswith("disk_free") else "disk_total"
-        prefix = "" if device == "0" else device.replace('_', ' ').title() + " "
+        prefix = "" if device == "0" else _disk_label(device) + " "
         add_common_attributes(data, "mdi:harddisk", prefix + get_translation(kind),
                               "GiB", "data_size", "measurement")
     elif what_config.startswith("used_space_"):
         add_common_attributes(data, "mdi:harddisk",
-                              device.replace('_', ' ').title() + " " + get_translation("disk_usage"),
+                              _disk_label(device) + " " + get_translation("disk_usage"),
                               "%", None, "measurement")
     elif what_config == "voltage":
         add_common_attributes(data, "mdi:flash", get_translation("cpu_voltage"), "V", "voltage", "measurement")
@@ -1473,23 +1509,21 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:update", get_translation("apt_updates"))
     elif what_config == "ds18b20_status":
         add_common_attributes(data, "hass:thermometer", device + " " + get_translation("temperature"), "°C", "temperature", "measurement")
-        data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + device
+        data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + _state_name(device)
         data["unique_id"] = hostname + "_" + what_config + "_" + device
     elif what_config == "sht21_temp_status":
         add_common_attributes(data, "hass:thermometer", device + " " + get_translation("temperature"), "°C", "temperature", "measurement")
-        data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + device
+        data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + _state_name(device)
         data["unique_id"] = hostname + "_" + what_config + "_" + device
     elif what_config == "sht21_hum_status":
         add_common_attributes(data, "mdi:water-percent", device + " " + get_translation("humidity"), "%", "humidity", "measurement")
-        data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + device
+        data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + _state_name(device)
         data["unique_id"] = hostname + "_" + what_config + "_" + device
     elif what_config == "mfrc522":
         add_common_attributes(data, "mdi:nfc-variant", device + " " + get_translation("last_rfid_tag"))
-        data["state_topic"] = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/mfrc522_{_slugify(device)}"
+        data["state_topic"] = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/mfrc522_{_rfid_slug(device)}"
         data["json_attributes_topic"] = data["state_topic"] + "_attributes"
-        data["unique_id"] = f"{hostname}_mfrc522_{_slugify(device)}"
-        if config.use_availability:
-            data["availability_topic"] = data["state_topic"] + "_availability"
+        data["unique_id"] = f"{hostname}_mfrc522_{_rfid_slug(device)}"
     elif what_config.startswith("ina219_") and what_config.endswith("_status"):
         field = what_config[len("ina219_"):-len("_status")]
         if field == "charging":
@@ -1500,10 +1534,8 @@ def handle_specific_configurations(data, what_config, device):
         else:
             _, icon, key, unit, device_class = next(f for f in INA219_FIELDS if f[0] == field)
             add_common_attributes(data, icon, device + " " + get_translation(key), unit, device_class, "measurement")
-        data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + device
+        data["state_topic"] = config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + what_config + "_" + _state_name(device)
         data["unique_id"] = hostname + "_" + what_config + "_" + device
-        if config.use_availability:
-            data["availability_topic"] = data["state_topic"] + "_availability"
     elif what_config == "data_sent":
         add_common_attributes(data, "mdi:upload", get_translation("data_sent"), "MiB", "data_size", "total_increasing")
     elif what_config == "data_received":
@@ -1546,6 +1578,8 @@ DIAGNOSTIC_CONFIGS = ("local_ipv4", "local_ipv6", "external_ipv4", "external_ipv
                       "rpi_power_status", "status", "git_update")
 # These report the offline/sleeping state themselves, so they must stay available.
 ALWAYS_AVAILABLE_CONFIGS = ("status", "sleep_state")
+# No "<state topic>_availability" is published for these, everything else has one.
+NO_AVAILABILITY_CONFIGS = ALWAYS_AVAILABLE_CONFIGS + ("git_update", "update", "apt_updates") + BUTTON_CONFIGS
 
 
 def entity_domain(what_config):
@@ -1613,8 +1647,8 @@ def config_json(what_config, device="0", hass_api=False):
     if data.get("state_class") == "measurement" or what_config in ("data_sent", "data_received"):
         if config.expire_after_time:
             data["expire_after"] = config.expire_after_time
-        if config.use_availability:
-            data["availability_topic"] = f"{data['state_topic']}_availability"
+    if config.use_availability and what_config not in NO_AVAILABILITY_CONFIGS:
+        data["availability_topic"] = f"{data['state_topic']}_availability"
 
     if hass_api:
         result = {key: data[key] for key in ["icon", "state_class", "unit_of_measurement", "device_class"] if key in data}
@@ -1667,7 +1701,7 @@ def create_mqtt_client():
             print("Error: Unable to connect to MQTT broker, return code:", rc)
 
 
-    client = paho.Client(client_id="rpi-mqtt-monitor-" + hostname + str(int(time.time())), transport=mqtt_transport())
+    client = paho.Client(client_id="rpi-mqtt-monitor-" + hostname + "-" + uuid.uuid4().hex[:8], transport=mqtt_transport())
     client.username_pw_set(config.mqtt_user, config.mqtt_password)
     configure_mqtt_connection(client)
     client.on_log = on_log
@@ -1715,12 +1749,15 @@ def _publish_update_status_to_mqtt(client, git_update, apt_updates):
         if config.discovery_messages:
             client.publish(config.mqtt_discovery_prefix + "/binary_sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_git_update/config",
                            config_json('git_update'), qos=config.qos)
-        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/git_update", git_update, qos=1, retain=config.retain)
 
     if config.update:
         if config.discovery_messages:
             client.publish(config.mqtt_discovery_prefix + "/update/" + hostname + "/config",
                            config_json('update'), qos=1)
+
+    # state of both the git_update sensor and the update entity
+    if config.git_update or config.update:
+        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/git_update", git_update, qos=1, retain=config.retain)
 
     if config.apt_updates:
         if config.discovery_messages:
@@ -1767,6 +1804,32 @@ def _disk_detail_name(key):
     return "0"
 
 
+def ext_sensor_api_states(item):
+    """[(entity_id, state, attributes)] of one ext_sensors entry for the HA API."""
+    name, sensor_type, value = item[0], item[1], item[3]
+    if sensor_type == "ds18b20":
+        readings = [("ds18b20_status", value)]
+    elif sensor_type == "sht21":
+        readings = [("sht21_temp_status", value[0]), ("sht21_hum_status", value[1])]
+    elif sensor_type == "ina219":
+        readings = [(f"ina219_{field}_status", reading) for field, reading in _ina219_values(item)]
+    elif sensor_type == "mfrc522":
+        if value is None and rfid_reader_ok.get(_rfid_slug(name)):
+            return []  # reader works, no tag on it: keep the last one
+        readings = [("mfrc522", value)]
+    else:
+        return []
+    object_name = _rfid_slug(name) if sensor_type == "mfrc522" else _object_id(name)
+    states = []
+    for key, reading in readings:
+        domain = entity_domain(key)
+        if domain == "binary_sensor" and reading is not None:
+            reading = reading.lower()  # the API takes on/off as they are, without payload_on
+        entity_id = f"{domain}.{hostname}_{key}_{object_name}".replace('-', '_').lower()
+        states.append((entity_id, reading, config_json(key, name, True)))
+    return states
+
+
 def publish_to_hass_api(monitored_values):
     results = []
     with requests.Session() as session:
@@ -1802,6 +1865,16 @@ def publish_to_hass_api(monitored_values):
                     entity_id = f"sensor.{hostname.replace('-','_')}_{key}"
                     attributes = config_json(key, _disk_detail_name(key), True)
                     results.append(send_sensor_data_to_home_assistant(entity_id, size, attributes, session=session))
+            elif param == 'ext_sensors':
+                for item in value or []:
+                    try:
+                        states = ext_sensor_api_states(item)
+                    except Exception:
+                        log_exception("could not read external sensor {!r}, skipping it".format(item[0]))
+                        results.append(False)
+                        continue
+                    for entity_id, state, attributes in states:
+                        results.append(send_sensor_data_to_home_assistant(entity_id, state, attributes, session=session))
             elif param == 'iperf3' and isinstance(value, dict):
                 for name, mbps in value.items():
                     entity_id = f"sensor.{hostname.replace('-','_')}_iperf3_{name}"
@@ -1862,31 +1935,32 @@ def publish_ext_sensor(client, item):
     # item[1] = sensor_type
     # item[2] = ID
     # item[3] = value, like temperature or humidity
+    object_id, name = _object_id(item[0]), _state_name(item[0])
     if item[1] == "ds18b20":
         if config.discovery_messages:
             client.publish(
-                config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + item[0] + "_status/config",
+                config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + object_id + "_status/config",
                 config_json('ds18b20_status', device=item[0]), qos=config.qos)
         if config.use_availability:
-            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/ds18b20_status_{item[0]}_availability", 'offline' if item[3] is None else 'online', qos=config.qos)
-        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "ds18b20_status_" + item[0], item[3], qos=config.qos, retain=config.retain)
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/ds18b20_status_{name}_availability", 'offline' if item[3] is None else 'online', qos=config.qos)
+        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "ds18b20_status_" + name, item[3], qos=config.qos, retain=config.retain)
     if item[1] == "sht21":
         if config.discovery_messages:
             # temperature
             client.publish(
-                config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + item[0] + "_temp_status/config",
+                config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + object_id + "_temp_status/config",
                 config_json('sht21_temp_status', device=item[0]), qos=config.qos)
             # humidity
             client.publish(
-                config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + item[0] + "_hum_status/config",
+                config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + object_id + "_hum_status/config",
                 config_json('sht21_hum_status', device=item[0]), qos=config.qos)
         if config.use_availability:
-            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/sht21_temp_status_{item[0]}_availability", 'offline' if item[3][0] is None else 'online', qos=config.qos)
-            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/sht21_hum_status_{item[0]}_availability", 'offline' if item[3][1] is None else 'online', qos=config.qos)
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/sht21_temp_status_{name}_availability", 'offline' if item[3][0] is None else 'online', qos=config.qos)
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/sht21_hum_status_{name}_availability", 'offline' if item[3][1] is None else 'online', qos=config.qos)
         # temperature
-        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_temp_status_" + item[0], item[3][0], qos=config.qos, retain=config.retain)
+        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_temp_status_" + name, item[3][0], qos=config.qos, retain=config.retain)
         # humidity
-        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_hum_status_" + item[0], item[3][1], qos=config.qos, retain=config.retain)
+        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_hum_status_" + name, item[3][1], qos=config.qos, retain=config.retain)
     if item[1] == "mfrc522":
         publish_rfid_reader(client, item)
     if item[1] == "ina219":
@@ -1894,12 +1968,12 @@ def publish_ext_sensor(client, item):
             key = f"ina219_{field}_status"
             component = "binary_sensor" if field == "charging" else "sensor"
             if config.discovery_messages:
-                client.publish(f"{config.mqtt_discovery_prefix}/{component}/{config.mqtt_topic_prefix}/{hostname}_{item[0]}_{field}_status/config",
+                client.publish(f"{config.mqtt_discovery_prefix}/{component}/{config.mqtt_topic_prefix}/{hostname}_{object_id}_{field}_status/config",
                                config_json(key, device=item[0]), qos=config.qos)
             if config.use_availability:
-                client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{item[0]}_availability",
+                client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{name}_availability",
                                'offline' if value is None else 'online', qos=config.qos)
-            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{item[0]}",
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{name}",
                            value, qos=config.qos, retain=config.retain)
 
 
@@ -2032,7 +2106,9 @@ def _publish_to_mqtt(client, monitored_values):
 
     status_sensor_topic = config.mqtt_discovery_prefix + "/binary_sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_status/config"
     client.publish(status_sensor_topic, config_json('status'), qos=config.qos)
-    client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/status", "1", qos=config.qos, retain=status_retain())
+    # not while suspending: on_system_sleep() has just published "0"
+    if not system_sleeping.is_set():
+        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/status", "1", qos=config.qos, retain=status_retain())
 
     # 'sleeping' is published by the service just before suspend. Re-asserting
     # 'awake' every cycle self-heals a late or lost message around resume.
@@ -2104,6 +2180,20 @@ def bulk_publish_to_mqtt(monitored_values):
             values.extend(value for _, value in _ina219_values(sensor))
         else:
             values.append(sensor[3])
+
+    # Newer values go last, and only when enabled, so existing columns keep their place.
+    for key in ('ups_status', 'ups_bcharge', 'ups_timeleft',
+                'nvidia_gpu_util', 'nvidia_gpu_mem', 'nvidia_gpu_freq', 'nvidia_gpu_power', 'nvidia_gpu_temp',
+                'amd_gpu_util', 'amd_gpu_mem', 'amd_gpu_freq', 'amd_gpu_power', 'amd_gpu_temp',
+                'display_state'):
+        if key in monitored_values:
+            values.append(monitored_values[key])
+    if 'user_sessions' in monitored_values:
+        sessions = monitored_values['user_sessions']
+        values.append(None if sessions is None else len(sessions))
+    values.extend((monitored_values.get('drive_temps') or {}).values())
+    for metrics in (monitored_values.get('ssd_health') or {}).values():
+        values.extend(metrics.values())
     values_str = ', '.join('' if v is None else str(v) for v in values)
 
     client = create_mqtt_client()
@@ -2279,15 +2369,24 @@ def get_nvidia_gpu_stats():
         import pynvml
         pynvml.nvmlInit()
         handle = pynvml.nvmlDeviceGetHandleByIndex(0)
-        util = pynvml.nvmlDeviceGetUtilizationRates(handle)
-        mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
-        stats = {
-            "util": round(util.gpu, 1),
-            "mem": round(mem.used / mem.total * 100, 1) if mem.total else 0,
-            "freq": pynvml.nvmlDeviceGetClockInfo(handle, pynvml.NVML_CLOCK_SM),
-            "power": round(pynvml.nvmlDeviceGetPowerUsage(handle) / 1000, 2),
-            "temp": pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU),
+
+        def memory():
+            mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+            return round(mem.used / mem.total * 100, 1) if mem.total else 0
+
+        readers = {
+            "util": lambda: round(pynvml.nvmlDeviceGetUtilizationRates(handle).gpu, 1),
+            "mem": memory,
+            "freq": lambda: pynvml.nvmlDeviceGetClockInfo(handle, pynvml.NVML_CLOCK_SM),
+            "power": lambda: round(pynvml.nvmlDeviceGetPowerUsage(handle) / 1000, 2),
+            "temp": lambda: pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU),
         }
+        stats = {}
+        for metric, read in readers.items():
+            try:
+                stats[metric] = read()
+            except Exception:  # many cards don't support every metric
+                stats[metric] = None
         return stats
     except Exception:
         return None
@@ -2382,15 +2481,25 @@ def _amd_pp_dpm_sclk(path):
     return None
 
 
-def extra_disks():
-    """(sensor key, path) for each used_space_paths entry; invalid ones are skipped."""
+def extra_disks(quiet=False):
+    """(slug, path, name) for each used_space_paths entry; invalid ones are skipped."""
     disks = []
     for entry in getattr(config, "used_space_paths", []) or []:
         if not isinstance(entry, dict) or not entry.get("path"):
-            print("Error: ignoring used_space_paths entry without a 'path':", entry)
+            if not quiet:
+                print("Error: ignoring used_space_paths entry without a 'path':", entry)
             continue
-        disks.append((_slugify(entry.get("name") or entry["path"]), entry["path"]))
-    return disks
+        disks.append((str(entry.get("name") or entry["path"]), entry["path"]))
+    slugs = _unique_slugs([name for name, _ in disks])
+    return [(slug, path, name) for slug, (name, path) in zip(slugs, disks)]
+
+
+def _disk_label(slug):
+    """Display name of a disk: from its slug, or as configured when it isn't ASCII."""
+    for disk_slug, _, name in extra_disks(quiet=True):
+        if disk_slug == slug and any(ord(c) > 127 for c in name):
+            return name
+    return slug.replace('_', ' ').title()
 
 
 def collect_disk_details():
@@ -2400,7 +2509,7 @@ def collect_disk_details():
     disks = []
     if config.used_space:
         disks.append(("", config.used_space_path))
-    for slug, path in extra_disks():
+    for slug, path, _ in extra_disks():
         disks.append(("_" + slug, path))
     details = {}
     for suffix, path in disks:
@@ -2420,7 +2529,7 @@ def collect_monitored_values():
     if config.used_space:
         monitored_values["used_space"] = check_used_space(config.used_space_path)
     extra_space = {}
-    for slug, path in extra_disks():
+    for slug, path, _ in extra_disks():
         extra_space[slug] = check_used_space(path)
     if extra_space:
         monitored_values["used_space_paths"] = extra_space

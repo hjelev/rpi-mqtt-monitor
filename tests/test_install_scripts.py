@@ -80,6 +80,74 @@ class ConfigPromptTests(ScriptTestCase):
                          ('http://localhost:8123', 'to"k\\en'))
 
 
+class InstallStepTests(ScriptTestCase):
+    """Steps of install.sh, with the commands they use replaced by shell functions."""
+    STUBS = ('ask() { :; }; printm() { :; }; print_info() { echo "$1"; }; print_warn() { echo "$1"; }\n'
+             'print_green() { echo "$1"; }; print_err() { echo "ERROR $1"; }\n'
+             'deactivate() { :; }; dpkg() { echo python3-venv; }; sudo() { echo "SUDO $*"; }\n'
+             'crontab() { if [ "$1" = -l ]; then echo "$CRON"; else cat "$1" > installed; fi; }\n')
+
+    def step(self, function, commands, config='', answers='', cron=''):
+        os.makedirs(os.path.join(self.tmp, 'src'), exist_ok=True)
+        path = os.path.join(self.tmp, 'src', 'config.py')
+        with open(path, 'w') as f:
+            f.write(config)
+        result = self.bash('load "$1/install.sh" ' + function + '\n' + self.STUBS + commands,
+                           ROOT, input=answers, env=dict(os.environ, CRON=cron))
+        with open(path) as f:
+            return result, f.read()
+
+    def test_failed_packages_stop_the_installer(self):
+        result, _ = self.step('install_requirements',
+                              'pip_run=false; install_requirements; echo CONTINUED')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('ERROR', result.stdout)
+        self.assertNotIn('CONTINUED', result.stdout)
+        result, _ = self.step('install_requirements',
+                              'pip_run=true; install_requirements; echo CONTINUED')
+        self.assertIn('CONTINUED', result.stdout)
+
+    def test_failed_venv_stops_the_installer(self):
+        result, _ = self.step('create_venv', 'python=false; create_venv; echo CONTINUED')
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn('CONTINUED', result.stdout)
+
+    def test_cron_interval_is_written_to_the_config(self):
+        for answer, seconds in (('10', 600), ('', 120), ('08', 480)):
+            with self.subTest(answer=answer):
+                result, config = self.step(
+                    'set_interval set_cron', 'python=python3; hass_api=; set_cron',
+                    config='service_sleep_time = 120\nexpire_after_time = 3*service_sleep_time\n',
+                    answers=answer + '\n')
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn('service_sleep_time = {}\n'.format(seconds), config)
+
+    def test_connection_mode_of_a_kept_config(self):
+        unset = 'mqtt_host = "ip address or host"\n', 'hass_host = "your_hass_host"\n'
+        mqtt, api = 'mqtt_host = "broker"\n', 'hass_host = "http://ha:8123"\n'
+        job = '*/2 * * * * python /x/src/rpi-cpu2mqtt.py'
+        for config, cron, expected in (
+                (unset[0] + api, '', ' --hass_api'),
+                (mqtt + unset[1], '', ''),
+                (mqtt + api, '', ''),
+                (mqtt + api, job + ' --hass_api', ' --hass_api'),
+                (mqtt + api, job, ''),
+                (unset[0] + unset[1], '', '')):
+            with self.subTest(config=config, cron=cron):
+                result, _ = self.step('detect_connection', 'SERVICE_FILE=service; detect_connection; echo "mode=[$hass_api]"',
+                                      config=config, cron=cron)
+                self.assertIn('mode=[{}]'.format(expected), result.stdout)
+        with open(os.path.join(self.tmp, 'service'), 'w') as f:
+            f.write('ExecStart=python rpi-cpu2mqtt.py --service --hass_api\n')
+        result, _ = self.step('detect_connection', 'SERVICE_FILE=service; detect_connection; echo "mode=[$hass_api]"',
+                              config=mqtt + api)
+        self.assertIn('mode=[ --hass_api]', result.stdout)
+
+    def test_installed_version_is_the_plain_tag(self):
+        with open(os.path.join(ROOT, 'install.sh')) as f:
+            self.assertIn('git describe --tags --abbrev=0', f.read())
+
+
 class UninstallTests(ScriptTestCase):
     def make_install(self, path):
         os.makedirs(os.path.join(path, 'src'))

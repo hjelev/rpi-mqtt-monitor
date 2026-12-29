@@ -122,6 +122,15 @@ class MFRC522:
         self._set_bits(_TX_CONTROL, 0x03)  # antenna on
         return version
 
+    def check(self):
+        """Raise MFRC522Error if the reader is gone or was reset since init(). Without
+        this, a reader that lost power looks the same as one with no card on it."""
+        version = self._read(_VERSION)
+        if version != self.version:
+            raise MFRC522Error("reader stopped answering (VersionReg=0x%02X)" % version)
+        if self._read(_TX_CONTROL) & 0x03 != 0x03:
+            raise MFRC522Error("reader was reset (antenna is off)")
+
     # --- low level card I/O ------------------------------------------------
     def _transceive(self, data, last_bits=0):
         """Send data to the card; return (bytes, valid bits in last byte) or None."""
@@ -205,11 +214,12 @@ class RfidScanner:
     presented. A card must be gone for `release` seconds before the same
     card counts as a new scan, so a tag left on the reader fires only once."""
 
-    def __init__(self, reader, on_scan, interval=0.1, release=0.5):
+    def __init__(self, reader, on_scan, interval=0.1, release=0.5, check_interval=5):
         self.reader = reader
         self.on_scan = on_scan
         self.interval = interval
         self.release = release
+        self.check_interval = check_interval
         self.current = None
         self.last_seen = 0.0
 
@@ -226,6 +236,11 @@ class RfidScanner:
             self.current = None
 
     def run(self, stop_event):
+        """Poll until stop_event is set. Raises MFRC522Error when the reader is lost."""
+        next_check = time.monotonic() + self.check_interval
         while not stop_event.is_set():
+            if time.monotonic() >= next_check:
+                self.reader.check()
+                next_check = time.monotonic() + self.check_interval
             self.poll()
             stop_event.wait(self.interval)

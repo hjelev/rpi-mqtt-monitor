@@ -1,5 +1,6 @@
 import ast
 import os
+import stat
 import subprocess
 import config
 import sys
@@ -118,22 +119,27 @@ def check_git_version_remote(script_dir):
     return latest_tag if latest_tag else config.version
 
 
+def replace_file(path, text):
+    """Replace path with text atomically, so a crash can't leave it truncated. Keeps its
+    owner and permissions: config.py holds passwords."""
+    old = os.stat(path)
+    tmp = path + '.tmp'
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+        f.write(text)
+    if os.geteuid() == 0:
+        os.chown(tmp, old.st_uid, old.st_gid)
+    os.chmod(tmp, stat.S_IMODE(old.st_mode))
+    os.replace(tmp, path)
+
+
 def update_config_version(version, script_dir):
     config_path = os.path.join(script_dir, 'config.py')
     with open(config_path, 'r') as f:
         lines = f.readlines()
 
     print(":: Updating config version to {}".format(version))
-    # write to a temp file then atomically replace so a crash mid-write
-    # can never leave config.py truncated/corrupted
-    tmp_path = config_path + '.tmp'
-    with open(tmp_path, 'w') as f:
-        for line in lines:
-            if 'version = ' in line:
-                f.write('version = "{}"\n'.format(version))
-            else:
-                f.write(line)
-    os.replace(tmp_path, config_path)
+    replace_file(config_path, ''.join(
+        'version = "{}"\n'.format(version) if 'version = ' in line else line for line in lines))
 
 
 def install_requirements(script_dir):
@@ -151,8 +157,54 @@ def install_requirements(script_dir):
         return False
 
 
+def current_commit(script_dir):
+    """The checked out commit, or None if git can't tell."""
+    result = subprocess.run(['/usr/bin/git', '-C', script_dir, 'rev-parse', '--verify', 'HEAD'],
+                            universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def roll_back(script_dir, commit):
+    """Return to the commit from before the update, so the installed packages and
+    config.py still match the code. --keep never discards local changes."""
+    if not commit or commit == current_commit(script_dir):
+        return
+    result = subprocess.run(['/usr/bin/git', '-C', script_dir, 'reset', '--keep', commit],
+                            universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode == 0:
+        print(":: Went back to the version from before the update")
+    else:
+        print(":: Could not go back to the previous version: {}".format(result.stderr.strip()))
+
+
+def restore_ownership(script_dir):
+    """Give files that root created in a user's checkout (git objects, packages) to that
+    user, who otherwise can't update from the shell any more."""
+    root = os.path.dirname(os.path.abspath(script_dir))
+    if os.geteuid() != 0 or not os.path.exists(os.path.join(root, '.git')):
+        return
+    owner = os.stat(root)
+    if owner.st_uid == 0:
+        return
+    for folder, subfolders, files in os.walk(root):
+        for name in subfolders + files:
+            path = os.path.join(folder, name)
+            try:
+                if os.lstat(path).st_uid == 0:
+                    os.chown(path, owner.st_uid, owner.st_gid, follow_symlinks=False)
+            except OSError as e:
+                print("Warning: could not change the owner of {}: {}".format(path, e))
+
+
 def do_update(script_dir, version=config.version, git_update=True, config_update=True,
               progress_cb=None):
+    try:
+        return _do_update(script_dir, version, git_update, config_update, progress_cb)
+    finally:
+        restore_ownership(script_dir)
+
+
+def _do_update(script_dir, version, git_update, config_update, progress_cb):
     def report(pct):
         if progress_cb:
             try:
@@ -165,6 +217,7 @@ def do_update(script_dir, version=config.version, git_update=True, config_update
     if git_update:
         print(":: Updating git repository", script_dir)
         ensure_git_safe_directory(script_dir)
+        previous = current_commit(script_dir)
         try:
             # Set autostash through the config: git < 2.27 (e.g. Debian Buster) refuses
             # 'pull --autostash' without --rebase, but ignores a config it doesn't know.
@@ -190,6 +243,7 @@ def do_update(script_dir, version=config.version, git_update=True, config_update
             return False
         report(30)
         if not install_requirements(script_dir):
+            roll_back(script_dir, previous)
             return False
         report(70)
 

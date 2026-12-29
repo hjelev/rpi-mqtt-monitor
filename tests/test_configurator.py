@@ -104,6 +104,14 @@ class ConfiguratorTests(unittest.TestCase):
         self.assertIs(config['cpu_load'], False)
         self.assertEqual(content, source.replace('\ncpu_load = True\n', '\ncpu_load = False\n'))
 
+    def test_saving_keeps_the_permissions(self):
+        with open(self.path, 'w') as f:
+            f.write('qos = 0\n')
+        for mode in (0o600, 0o644):
+            os.chmod(self.path, mode)
+            configurator.write_back(self.path, {'qos': '1'})
+            self.assertEqual(os.stat(self.path).st_mode & 0o777, mode)
+
     def test_assignments_inside_functions_are_ignored(self):
         source = 'def f():\n    qos = 5\n    return qos\n'
         content, config, _ = self.edit(source + 'qos = 0\n', 'qos', '2')

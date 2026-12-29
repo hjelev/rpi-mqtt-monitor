@@ -183,6 +183,37 @@ class ReaderTests(unittest.TestCase):
         self.assertIsNone(reader.read_uid())
 
 
+class LostReaderTests(unittest.TestCase):
+    def run_scanner(self, break_chip):
+        """Run the scanner on a chip that breaks_chip() changes; stops after 20 polls."""
+        reader, chip = reader_with()
+        break_chip(chip)
+
+        class Stop:
+            polls = 0
+
+            def is_set(self):
+                return self.polls >= 20
+
+            def wait(self, seconds):
+                self.polls += 1
+        mfrc522.RfidScanner(reader, lambda uid: None, check_interval=0).run(Stop())
+
+    def test_working_reader_keeps_running(self):
+        self.run_scanner(lambda chip: None)
+
+    def test_disconnected_reader_is_reported(self):
+        for value in (0x00, 0xFF):
+            with self.subTest(value=value), self.assertRaises(mfrc522.MFRC522Error):
+                def disconnect(chip):
+                    chip.alive, chip.regs[0x37] = False, value
+                self.run_scanner(disconnect)
+
+    def test_reader_that_was_reset_is_reported(self):
+        with self.assertRaises(mfrc522.MFRC522Error):
+            self.run_scanner(lambda chip: chip.regs.__setitem__(0x14, 0x80))
+
+
 class HelperTests(unittest.TestCase):
     def test_crc_a_reference(self):
         # HLTA is "50 00 57 CD" on the wire (ISO 14443-3)

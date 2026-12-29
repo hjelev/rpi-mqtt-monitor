@@ -108,7 +108,7 @@ class SensorThreadTests(ReliabilityTestCase):
 
 class BadEntryTests(ReliabilityTestCase):
     def test_bad_external_sensor_does_not_stop_the_others(self):
-        sensors = [["Room #1", "ds18b20", "a", 20.0], ["Attic", "ds18b20", "b", 21.5]]
+        sensors = [[5, "ds18b20", "a", 20.0], ["Attic", "ds18b20", "b", 21.5]]
         self.replace(config, "ext_sensors", sensors)
         real = paho.Client()  # not connected; checks topics like the real one
         real.publish = Mock(wraps=real.publish)
@@ -121,13 +121,13 @@ class BadEntryTests(ReliabilityTestCase):
         self.assertEqual(published[base + "ds18b20_status_Attic"], 21.5)
         self.assertEqual(published[base + "status"], "1")
         self.assertEqual(published[base + "data_sent"], 5)
-        self.assertIn("Room #1", self.stderr.getvalue())
+        self.assertIn("external sensor 5", self.stderr.getvalue())
 
     def test_disk_entry_without_path_is_skipped(self):
         self.replace(config, "used_space_paths",
                      [{"name": "Broken"}, "text", {"name": "Data", "path": "/"}, {"path": "/"}],
                      create=True)
-        self.assertEqual(monitor.extra_disks(), [("data", "/"), ("disk", "/")])
+        self.assertEqual(monitor.extra_disks(), [("data", "/", "Data"), ("disk", "/", "/")])
         self.assertEqual(set(monitor.collect_disk_details()),
                          {"disk_free", "disk_total", "disk_free_data", "disk_total_data",
                           "disk_free_disk", "disk_total_disk"})
