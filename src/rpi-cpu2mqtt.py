@@ -861,6 +861,25 @@ def get_smartctl_data(device_path):
         return None
 
 
+# Units of the "written" counter (attribute 241). smartctl puts them in its name, for
+# example Lifetime_Writes_GiB or Host_Writes_32MiB; without one it counts 512-byte sectors.
+_ATA_WRITTEN_UNITS = (("32MiB", 32 * 1024 ** 2), ("GiB", 1024 ** 3), ("GB", 1000 ** 3))
+
+
+def _ata_bytes_written(data, attribute):
+    """Return the bytes written to a SATA drive, or None when it does not report them."""
+    raw = attribute.get("raw", {}).get("value")
+    if raw is None:
+        return None
+    # Some SK hynix and ADATA drives count sectors under such a name. No drive survives
+    # 20000 full drive writes, so a larger result means sectors.
+    limit = 20000 * data.get("user_capacity", {}).get("bytes", float("inf"))
+    for unit, size in _ATA_WRITTEN_UNITS:
+        if unit in attribute.get("name", "") and raw * size <= limit:
+            return raw * size
+    return raw * 512
+
+
 def _extract_ssd_metrics(data):
     """Pull health, wear (% life used), power-on hours and data written (TB) from
     a smartctl JSON dict. NVMe values come from the uniform health log; SATA values
@@ -892,9 +911,9 @@ def _extract_ssd_metrics(data):
             if remaining is not None:
                 metrics["wear"] = 100 - remaining
                 break
-        lbas = attrs.get(241, {}).get("raw", {}).get("value")
-        if lbas is not None:
-            metrics["data_written"] = int(lbas * 512 / 1e10) / 100
+        written = _ata_bytes_written(data, attrs.get(241, {}))
+        if written is not None:
+            metrics["data_written"] = int(written / 1e10) / 100
     return metrics
 
 
