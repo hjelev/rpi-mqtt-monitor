@@ -22,13 +22,13 @@ class RequirementsTests(unittest.TestCase):
     def test_uses_running_interpreter_without_activation(self):
         with patch.object(updater.subprocess, "run") as run:
             self.assertTrue(updater.install_requirements("/tmp/path with spaces/src"))
-        self.assertEqual(run.call_args.args[0], [
+        self.assertEqual(run.call_args[0][0], [
             sys.executable, "-m", "pip", "install", "-q", "-r",
             "/tmp/path with spaces/requirements.txt",
         ])
-        self.assertTrue(run.call_args.kwargs["check"])
-        self.assertEqual(run.call_args.kwargs["timeout"], 600)
-        self.assertNotIn("shell", run.call_args.kwargs)
+        self.assertTrue(run.call_args[1]["check"])
+        self.assertEqual(run.call_args[1]["timeout"], 600)
+        self.assertNotIn("shell", run.call_args[1])
 
     def test_dependency_errors_return_false_instead_of_exiting_thread(self):
         for error in (
@@ -62,7 +62,7 @@ class RequirementsTests(unittest.TestCase):
                 patch.object(updater, "install_requirements") as install:
             self.assertFalse(updater.do_update("/tmp/repo/src"))
         install.assert_not_called()
-        self.assertEqual(run.call_args_list[1].args[0][-4:],
+        self.assertEqual(run.call_args_list[1][0][0][-4:],
                          ["-c", "merge.autoStash=true", "pull", "--ff-only"])
 
 
@@ -209,9 +209,9 @@ class FileOwnerTests(unittest.TestCase):
                 patch.object(updater.os.path, "exists", return_value=True), \
                 patch.object(updater.os, "chown") as chown:
             updater.restore_ownership(str(self.root / "src"))
-        self.assertEqual({c.args for c in chown.call_args_list},
+        self.assertEqual({c[0] for c in chown.call_args_list},
                          {(path, 1234, 1235) for path in root_owned})
-        self.assertTrue(all(c.kwargs == {"follow_symlinks": False} for c in chown.call_args_list))
+        self.assertTrue(all(c[1] == {"follow_symlinks": False} for c in chown.call_args_list))
 
     def test_ownership_is_restored_after_a_failed_update_too(self):
         with patch.object(updater, "_do_update", side_effect=OSError), \

@@ -34,12 +34,12 @@ class APIPublishingTests(unittest.TestCase):
             self.assertTrue(monitor.publish_to_hass_api({
                 "cpu_load": 0, "display_state": False, "custom_text": "",
             }))
-        self.assertEqual([c.args[:2] for c in send.call_args_list], [
+        self.assertEqual([c[0][:2] for c in send.call_args_list], [
             ("sensor.test_host_cpu_load", 0),
             ("sensor.test_host_display_state", False),
             ("sensor.test_host_custom_text", ""),
         ])
-        sessions = [c.kwargs["session"] for c in send.call_args_list]
+        sessions = [c[1]["session"] for c in send.call_args_list]
         self.assertTrue(all(s is sessions[0] for s in sessions))
 
     def test_nested_values_and_session_counts_keep_existing_entity_ids(self):
@@ -53,7 +53,7 @@ class APIPublishingTests(unittest.TestCase):
         }
         with patch.object(monitor, "send_sensor_data_to_home_assistant", return_value=True) as send:
             self.assertTrue(monitor.publish_to_hass_api(values))
-        self.assertEqual({c.args[0]: c.args[1] for c in send.call_args_list}, {
+        self.assertEqual({c[0][0]: c[0][1] for c in send.call_args_list}, {
             "sensor.test_host_sda_temp": 0,
             "sensor.test_host_sda_ssd_wear": 0,
             "sensor.test_host_used_space_backup": 0,
@@ -69,7 +69,7 @@ class APIPublishingTests(unittest.TestCase):
                 "disk_details": {"disk_free": None}, "iperf3": {"lan": None},
             })
         self.assertEqual(len(send.call_args_list), 4)
-        self.assertTrue(all(c.args[1] is None for c in send.call_args_list))
+        self.assertTrue(all(c[0][1] is None for c in send.call_args_list))
 
     def test_failure_does_not_prevent_remaining_readings(self):
         with patch.object(monitor, "send_sensor_data_to_home_assistant",
@@ -132,8 +132,8 @@ class APIRequestTests(unittest.TestCase):
                         "sensor.test_api", 0, {}, session=client))
                 self.assertIn(message, output.getvalue())
                 self.assertNotIn("private-response-body", output.getvalue())
-                self.assertFalse(client.post.call_args.kwargs["allow_redirects"])
-                self.assertEqual(client.post.call_args.kwargs["timeout"], 10)
+                self.assertFalse(client.post.call_args[1]["allow_redirects"])
+                self.assertEqual(client.post.call_args[1]["timeout"], 10)
 
     def test_timeout_is_reported_without_exception_details(self):
         client = Mock()

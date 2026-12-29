@@ -66,7 +66,7 @@ class PublishTests(unittest.TestCase):
                 patch.object(config, "use_availability", True), \
                 patch.object(config, "discovery_messages", True):
             monitor._publish_to_mqtt(client, {"ext_sensors": [tag_reader, item]})
-        return {c.args[0]: c.args[1] for c in client.publish.call_args_list}
+        return {c[0][0]: c[0][1] for c in client.publish.call_args_list}
 
     def check(self, reading, availability):
         sent = self.publish(reading)

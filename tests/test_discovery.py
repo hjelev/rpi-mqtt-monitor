@@ -115,7 +115,7 @@ class HomeAssistantRestartTests(Base):
 
     def test_online_schedules_republish(self):
         self.receive(b"online")
-        delay, callback = self.timer.call_args.args
+        delay, callback = self.timer.call_args[0]
         self.assertTrue(1 <= delay <= 5)
         callback()
         self.assertTrue(monitor.refresh_event.is_set())

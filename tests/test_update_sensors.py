@@ -31,7 +31,7 @@ class UpdateThreadTests(unittest.TestCase):
                 patch("builtins.print"), \
                 self.assertRaises(SystemExit):
             runpy.run_path(str(ROOT / "src/rpi-cpu2mqtt.py"), run_name="__main__")
-        return [c.kwargs["target"].__name__ for c in thread.call_args_list]
+        return [c[1]["target"].__name__ for c in thread.call_args_list]
 
     def test_each_sensor_starts_the_check(self):
         for name in ("update", "git_update", "apt_updates"):
