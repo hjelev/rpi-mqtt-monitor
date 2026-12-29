@@ -11,21 +11,77 @@ Complex settings (lists, dicts, the output function) are shown read-only with a
 note to edit them directly in config.py.
 """
 
+import ast
 import curses
+import io
 import os
 import re
+import tokenize
+import warnings
 
-# Matches a top-level `key = value` assignment (no leading indentation, so we
-# never pick up assignments inside a function body), capturing the `key = `
-# prefix, the value, and any trailing inline comment.
-ASSIGN_RE = re.compile(r'^(?P<prefix>(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*)'
-                       r'(?P<value>.*?)(?P<comment>\s*#.*)?$')
-
-# Same, but for a commented-out example assignment like `# used_space_paths = [`.
+# Matches a commented-out example assignment like `# used_space_paths = [`.
 COMMENTED_ASSIGN_RE = re.compile(r'^#\s*(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*\S')
 
 # Settings that exist in the file but should not be user-editable here.
 HIDDEN_KEYS = {'version'}
+
+# Settings that are False in config.py.example but hold something else when used,
+# so their type can't be told from the example.
+TYPE_OVERRIDES = {'ext_sensors': 'complex', 'output_filename': 'str'}
+
+
+def _find_assignments(text):
+    """Return [(key, start, end)] for the top-level assignments in config.py source,
+    in file order. start and end are the (row, column) of the value, rows from 0.
+
+    Uses the Python tokenizer, so a '#' inside a string is not a comment and a value
+    can span several lines. Assignments inside a function body are skipped.
+    """
+    found = []
+    statement = []
+    depth = 0
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.INDENT:
+                depth += 1
+            elif tok.type == tokenize.DEDENT:
+                depth -= 1
+            elif tok.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                if (depth == 0 and len(statement) > 2 and statement[1].string == '='
+                        and statement[0].type == tokenize.NAME):
+                    start, end = statement[2].start, statement[-1].end
+                    found.append((statement[0].string,
+                                  (start[0] - 1, start[1]), (end[0] - 1, end[1])))
+                statement = []
+            elif tok.type not in (tokenize.NL, tokenize.COMMENT):
+                statement.append(tok)
+    except (tokenize.TokenError, SyntaxError):
+        pass  # not valid Python from here on: use what was found so far
+    return found
+
+
+def _split_lines(text):
+    """Split like the tokenizer does (str.splitlines also splits on other characters)."""
+    return list(io.StringIO(text))
+
+
+def _value_at(lines, start, end):
+    """Source text of the value between two positions from _find_assignments()."""
+    if start[0] == end[0]:
+        return lines[start[0]][start[1]:end[1]]
+    return (lines[start[0]][start[1]:] + ''.join(lines[start[0] + 1:end[0]])
+            + lines[end[0]][:end[1]])
+
+
+def _string_value(value_text):
+    """The string a value evaluates to, or None if it is not a plain string."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')  # e.g. "\d", which is valid but deprecated
+            value = ast.literal_eval(value_text.strip())
+    except (ValueError, SyntaxError):
+        return None
+    return value if isinstance(value, str) else None
 
 
 class Setting:
@@ -45,17 +101,32 @@ def _infer_type(value_text):
         return 'bool'
     if re.fullmatch(r'-?\d+', v):
         return 'int'
-    if (len(v) >= 2 and v[0] in '"\'' and v[-1] == v[0]):
+    text = _string_value(v)
+    # the editor works on one line of printable characters
+    if text is not None and (text == '' or text.isprintable()):
         return 'str'
     return 'complex'
 
 
+def _merged_type(schema_type, value_text):
+    """How to edit the value config.py has for a setting of type schema_type."""
+    if schema_type == 'complex':
+        return 'complex'
+    if schema_type == 'str' and value_text in ('False', 'None'):
+        return 'str'          # text setting that is switched off
+    type_ = _infer_type(value_text)
+    if type_ == 'bool' and schema_type != 'bool':
+        return 'complex'      # Enter would toggle it to a value that makes no sense
+    return type_
+
+
 def _unquote(value_text):
-    """Return the inner text of a quoted string value (no surrounding quotes)."""
+    """Return the text to edit for a string value ('' for False and None)."""
+    text = _string_value(value_text)
+    if text is not None:
+        return text
     v = value_text.strip()
-    if len(v) >= 2 and v[0] in '"\'' and v[-1] == v[0]:
-        return v[1:-1]
-    return v
+    return '' if v in ('False', 'None') else v
 
 
 def _quote_char(value_text):
@@ -70,15 +141,16 @@ def _quote(text, preferred='"'):
     """Wrap text in quotes, preferring `preferred` but keeping the result valid.
 
     If the chosen quote appears in the text, switch to the other quote; if both
-    appear, escape the preferred one with a backslash.
+    appear, escape the preferred one with a backslash. Backslashes in the text are
+    always escaped, so config.py gets exactly this text.
     """
+    text = text.replace('\\', '\\\\')
     if preferred not in text:
         return preferred + text + preferred
     other = "'" if preferred == '"' else '"'
     if other not in text:
         return other + text + other
-    escaped = text.replace('\\', '\\\\').replace(preferred, '\\' + preferred)
-    return preferred + escaped + preferred
+    return preferred + text.replace(preferred, '\\' + preferred) + preferred
 
 
 def parse_schema(example_path):
@@ -89,7 +161,11 @@ def parse_schema(example_path):
     treated as a section header carried onto the following settings.
     """
     with open(example_path, 'r') as f:
-        lines = f.read().splitlines()
+        source = f.read()
+    source_lines = _split_lines(source)
+    lines = [line.rstrip('\n') for line in source_lines]
+    assignments = {start[0]: (key, _value_at(source_lines, start, end))
+                   for key, start, end in _find_assignments(source)}
 
     settings = []
     seen = set()
@@ -125,12 +201,11 @@ def parse_schema(example_path):
             i += 1
             continue
 
-        m = ASSIGN_RE.match(line)
-        if m and m.group('key') not in seen and m.group('key') not in HIDDEN_KEYS:
-            key = m.group('key')
-            value_text = m.group('value').strip()
+        key, value_text = assignments.get(i, (None, None))
+        if key and key not in seen and key not in HIDDEN_KEYS:
             seen.add(key)
-            settings.append(Setting(key, value_text, _infer_type(value_text),
+            type_ = TYPE_OVERRIDES.get(key) or _infer_type(value_text)
+            settings.append(Setting(key, value_text, type_,
                                     '\n'.join(comment_buf), current_section,
                                     value_text))
         comment_buf = []
@@ -140,44 +215,46 @@ def parse_schema(example_path):
 
 
 def parse_current_values(config_path):
-    """Return {key: value_text} for top-level assignments in config.py."""
-    values = {}
+    """Return {key: value_text} for top-level assignments in config.py. When a key is
+    assigned more than once the last one counts, as it does for Python."""
     if not os.path.exists(config_path):
-        return values
+        return {}
     with open(config_path, 'r') as f:
-        for line in f.read().splitlines():
-            if line.strip().startswith('#'):
-                continue
-            m = ASSIGN_RE.match(line)
-            if m:
-                values.setdefault(m.group('key'), m.group('value').strip())
-    return values
+        source = f.read()
+    lines = _split_lines(source)
+    return {key: _value_at(lines, start, end)
+            for key, start, end in _find_assignments(source)}
+
+
+def merge_current_values(settings, current):
+    """Fill in the values config.py has, and adjust each type to its value."""
+    for s in settings:
+        if s.key in current and s.type != 'complex':
+            s.type = _merged_type(s.type, current[s.key])
+            s.value_text = current[s.key]
+            s.original_text = s.value_text
 
 
 def write_back(config_path, changes):
     """Apply {key: new_value_text} to config.py, preserving everything else.
 
-    Only the value portion of each changed assignment is replaced; indentation
-    and trailing inline comments are kept. Keys not present in the file are
-    appended at the end. Written atomically.
+    Only the value portion of each changed assignment is replaced; trailing inline
+    comments are kept. Keys not present in the file are appended at the end.
+    Written atomically.
     """
     if not changes:
         return
     with open(config_path, 'r') as f:
-        lines = f.read().splitlines(keepends=True)
+        source = f.read()
+    lines = _split_lines(source)
 
     remaining = dict(changes)
-    for idx, line in enumerate(lines):
-        if line.strip().startswith('#'):
-            continue
-        m = ASSIGN_RE.match(line.rstrip('\n'))
-        if not m:
-            continue
-        key = m.group('key')
+    # From the end, so that the positions of earlier assignments stay valid and the
+    # last assignment of a key (the one that counts) is the one changed.
+    for key, start, end in reversed(_find_assignments(source)):
         if key in remaining:
-            newline = '\n' if line.endswith('\n') else ''
-            comment = m.group('comment') or ''
-            lines[idx] = m.group('prefix') + remaining.pop(key) + comment + newline
+            lines[start[0]:end[0] + 1] = [lines[start[0]][:start[1]] + remaining.pop(key)
+                                          + lines[end[0]][end[1]:]]
 
     appended = []
     for key, value in remaining.items():
@@ -368,9 +445,10 @@ class ConfiguratorUI:
             else:
                 self.status = "Not a valid integer: {!r}".format(raw)
         elif s.type == 'str':
+            initial = _unquote(s.value_text)
             raw = self._edit_line("{} (text, Esc=cancel):".format(s.key),
-                                  initial=_unquote(s.value_text))
-            if raw is None:                        # cancelled; empty is allowed
+                                  initial=initial)
+            if raw is None or raw == initial:      # cancelled or unchanged; empty is allowed
                 return
             new_value = _quote(raw, _quote_char(s.value_text))
             if new_value != s.value_text:
@@ -544,11 +622,7 @@ def run(config_path, example_path):
         return
 
     settings = parse_schema(example_path)
-    current = parse_current_values(config_path)
-    for s in settings:
-        if s.key in current and s.type != 'complex':
-            s.value_text = current[s.key]
-            s.original_text = s.value_text
+    merge_current_values(settings, parse_current_values(config_path))
 
     ui_holder = {}
 

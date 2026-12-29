@@ -81,9 +81,25 @@ welcome() {
 }
 
 # ── Uninstall ─────────────────────────────────────────────────
+# True if <dir> is an rpi-mqtt-monitor installation. uninstall() deletes the folder
+# this script is in, which is something else when a downloaded copy is run.
+is_install_dir() {
+    [ -f "$1/src/rpi-cpu2mqtt.py" ] && [ -f "$1/install.sh" ] \
+        && [ -f "$1/rpi-mqtt-monitor.service" ] && [ "$1" != "$(realpath "$HOME")" ]
+}
+
 uninstall() {
     print_header "Uninstall rpi-mqtt-monitor"
 
+    script_dir=$(dirname "$(realpath "$0")")
+    if ! is_install_dir "$script_dir"; then
+        print_err "${script_dir} is not an rpi-mqtt-monitor installation, nothing was removed."
+        print_info "Run: rpi-mqtt-monitor --uninstall"
+        printf "\n"
+        exit 1
+    fi
+
+    print_info "This deletes ${script_dir}"
     ask "Are you sure you want to uninstall rpi-mqtt-monitor? [y/N] "
     read -r response
     printf "\n"
@@ -92,8 +108,6 @@ uninstall() {
         printf "\n"
         exit
     fi
-
-    script_dir=$(dirname "$(realpath "$0")")
 
     if [ -d "$script_dir" ]; then
         if [ "$(realpath rpi-mqtt-monitor)" == "$script_dir" ]; then

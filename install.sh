@@ -115,20 +115,28 @@ sed_escape() {
     printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'
 }
 
+# Set a text setting in config.py to exactly what the user typed. Backslashes and
+# quotes are escaped for the Python string first, then the result for sed.
+set_config_text() {
+    local key="$1" value
+    value=$(printf '%s' "$2" | sed -e 's/[\\"]/\\&/g')
+    sed -i "s|^${key} = .*|${key} = \"$(sed_escape "$value")\"|" src/config.py
+}
+
 mqtt_configuration() {
     printm "MQTT Settings"
 
     ask "MQTT host: "
-    read HOST
-    sed -i "s|ip address or host|$(sed_escape "$HOST")|" src/config.py
+    read -r HOST
+    set_config_text mqtt_host "$HOST"
 
     ask "MQTT user: "
-    read USER
-    sed -i "s|username|$(sed_escape "$USER")|" src/config.py
+    read -r USER
+    set_config_text mqtt_user "$USER"
 
     ask "MQTT password: "
-    read PASS
-    sed -i "s|\"password|\"$(sed_escape "$PASS")|" src/config.py
+    IFS= read -r PASS
+    set_config_text mqtt_password "$PASS"
 
     ask "Use SSL/TLS for the MQTT connection? [y/N] "
     read SSL
@@ -149,25 +157,25 @@ mqtt_configuration() {
         sed -i "s/mqtt_websockets = False/mqtt_websockets = True/" src/config.py
         if [ "$tls_on" = "1" ]; then default_port=8084; else default_port=9001; fi
         ask "WebSocket path (default: /mqtt): "
-        read WSPATH
+        read -r WSPATH
         if [ -z "$WSPATH" ]; then WSPATH=/mqtt; fi
-        sed -i "s|mqtt_websocket_path = .*|mqtt_websocket_path = '$(sed_escape "$WSPATH")'|" src/config.py
+        set_config_text mqtt_websocket_path "$WSPATH"
     fi
 
     ask "MQTT port (default: ${default_port}): "
-    read PORT
+    read -r PORT
     if [ -z "$PORT" ]; then PORT=${default_port}; fi
-    sed -i "s|1883|$(sed_escape "$PORT")|" src/config.py
+    set_config_text mqtt_port "$PORT"
 
     ask "MQTT topic prefix (default: rpi-MQTT-monitor): "
-    read TOPIC
+    read -r TOPIC
     if [ -z "$TOPIC" ]; then TOPIC=rpi-MQTT-monitor; fi
-    sed -i "s|rpi-MQTT-monitor|$(sed_escape "$TOPIC")|" src/config.py
+    set_config_text mqtt_topic_prefix "$TOPIC"
 
     ask "MQTT UNS structure (default: empty): "
-    read UNS
+    read -r UNS
     if [[ -n "$UNS" && ! "$UNS" =~ /$ ]]; then UNS="${UNS}/"; fi
-    sed -i "s|mqtt_uns_structure = .*|mqtt_uns_structure = '$(sed_escape "$UNS")'|" src/config.py
+    set_config_text mqtt_uns_structure "$UNS"
 
     ask "Enable display/monitor control? [y/N] "
     read CONTROL
@@ -427,12 +435,12 @@ hass_api_configuration() {
     ask "Home Assistant API URL (default: http://localhost:8123): "
     read -r HA_URL
     if [ -z "$HA_URL" ]; then HA_URL="http://localhost:8123"; fi
-    sed -i "s|your_hass_host|$(sed_escape "$HA_URL")|" src/config.py
+    set_config_text hass_host "$HA_URL"
 
     ask "Home Assistant API token: "
     read -r HA_TOKEN
     printf "\n"
-    sed -i "s|your_hass_token|$(sed_escape "$HA_TOKEN")|" src/config.py
+    set_config_text hass_token "$HA_TOKEN"
     hass_api=" --hass_api"
     finish_message="Home Assistant API"
 }

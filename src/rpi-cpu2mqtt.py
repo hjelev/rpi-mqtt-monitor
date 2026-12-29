@@ -17,6 +17,7 @@ import sys
 import shutil
 import argparse
 import threading
+import traceback
 import update
 import config
 import re
@@ -66,6 +67,12 @@ def check_wifi_signal(format):
         wifi_signal = None if config.use_availability else 0
 
     return wifi_signal
+
+
+def log_exception(what):
+    """Report the exception being handled, so one failure can be skipped without
+    being hidden (visible in journalctl)."""
+    print("Error: {}: {}".format(what, traceback.format_exc()), file=sys.stderr, flush=True)
 
 
 def _slugify(text):
@@ -1849,6 +1856,53 @@ def publish_to_mqtt(monitored_values):
         client.disconnect()
 
 
+def publish_ext_sensor(client, item):
+    """Publish discovery, availability and state of one ext_sensors entry."""
+    # item[0] = name
+    # item[1] = sensor_type
+    # item[2] = ID
+    # item[3] = value, like temperature or humidity
+    if item[1] == "ds18b20":
+        if config.discovery_messages:
+            client.publish(
+                config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + item[0] + "_status/config",
+                config_json('ds18b20_status', device=item[0]), qos=config.qos)
+        if config.use_availability:
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/ds18b20_status_{item[0]}_availability", 'offline' if item[3] is None else 'online', qos=config.qos)
+        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "ds18b20_status_" + item[0], item[3], qos=config.qos, retain=config.retain)
+    if item[1] == "sht21":
+        if config.discovery_messages:
+            # temperature
+            client.publish(
+                config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + item[0] + "_temp_status/config",
+                config_json('sht21_temp_status', device=item[0]), qos=config.qos)
+            # humidity
+            client.publish(
+                config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + item[0] + "_hum_status/config",
+                config_json('sht21_hum_status', device=item[0]), qos=config.qos)
+        if config.use_availability:
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/sht21_temp_status_{item[0]}_availability", 'offline' if item[3][0] is None else 'online', qos=config.qos)
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/sht21_hum_status_{item[0]}_availability", 'offline' if item[3][1] is None else 'online', qos=config.qos)
+        # temperature
+        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_temp_status_" + item[0], item[3][0], qos=config.qos, retain=config.retain)
+        # humidity
+        client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_hum_status_" + item[0], item[3][1], qos=config.qos, retain=config.retain)
+    if item[1] == "mfrc522":
+        publish_rfid_reader(client, item)
+    if item[1] == "ina219":
+        for field, value in _ina219_values(item):
+            key = f"ina219_{field}_status"
+            component = "binary_sensor" if field == "charging" else "sensor"
+            if config.discovery_messages:
+                client.publish(f"{config.mqtt_discovery_prefix}/{component}/{config.mqtt_topic_prefix}/{hostname}_{item[0]}_{field}_status/config",
+                               config_json(key, device=item[0]), qos=config.qos)
+            if config.use_availability:
+                client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{item[0]}_availability",
+                               'offline' if value is None else 'online', qos=config.qos)
+            client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{item[0]}",
+                           value, qos=config.qos, retain=config.retain)
+
+
 def _publish_to_mqtt(client, monitored_values):
     non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'user_sessions', 'session_control', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'disk_details', 'iperf3', 'custom_scripts']
   # Publish standard monitored values
@@ -1970,52 +2024,12 @@ def _publish_to_mqtt(client, monitored_values):
                                value, qos=config.qos, retain=config.retain)
 
     if config.ext_sensors:
-        # we loop through all sensors
         for item in monitored_values['ext_sensors']:
-            # item[0] = name
-            # item[1] = sensor_type
-            # item[2] = ID
-            # item[3] = value, like temperature or humidity
-            if item[1] == "ds18b20":
-                if config.discovery_messages:
-                    client.publish(
-                        config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + item[0] + "_status/config",
-                        config_json('ds18b20_status', device=item[0]), qos=config.qos)
-                if config.use_availability:
-                    client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/ds18b20_status_{item[0]}_availability", 'offline' if item[3] is None else 'online', qos=config.qos)
-                client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "ds18b20_status_" + item[0], item[3], qos=config.qos, retain=config.retain)
-            if item[1] == "sht21":
-                if config.discovery_messages:
-                    # temperature
-                    client.publish(
-                        config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + item[0] + "_temp_status/config",
-                        config_json('sht21_temp_status', device=item[0]), qos=config.qos)
-                    # humidity
-                    client.publish(
-                        config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + item[0] + "_hum_status/config",
-                        config_json('sht21_hum_status', device=item[0]), qos=config.qos)
-                if config.use_availability:
-                    client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/sht21_temp_status_{item[0]}_availability", 'offline' if item[3][0] is None else 'online', qos=config.qos)
-                    client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/sht21_hum_status_{item[0]}_availability", 'offline' if item[3][1] is None else 'online', qos=config.qos)
-                # temperature
-                client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_temp_status_" + item[0], item[3][0], qos=config.qos, retain=config.retain)
-                # humidity
-                client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + "sht21_hum_status_" + item[0], item[3][1], qos=config.qos, retain=config.retain)
-            if item[1] == "mfrc522":
-                publish_rfid_reader(client, item)
-            if item[1] == "ina219":
-                for field, value in _ina219_values(item):
-                    key = f"ina219_{field}_status"
-                    component = "binary_sensor" if field == "charging" else "sensor"
-                    if config.discovery_messages:
-                        client.publish(f"{config.mqtt_discovery_prefix}/{component}/{config.mqtt_topic_prefix}/{hostname}_{item[0]}_{field}_status/config",
-                                       config_json(key, device=item[0]), qos=config.qos)
-                    if config.use_availability:
-                        client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{item[0]}_availability",
-                                       'offline' if value is None else 'online', qos=config.qos)
-                    client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_{item[0]}",
-                                   value, qos=config.qos, retain=config.retain)
-                
+            try:
+                publish_ext_sensor(client, item)
+            except Exception:
+                log_exception("could not publish external sensor {!r}, skipping it".format(item[0]))
+
     status_sensor_topic = config.mqtt_discovery_prefix + "/binary_sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_status/config"
     client.publish(status_sensor_topic, config_json('status'), qos=config.qos)
     client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/status", "1", qos=config.qos, retain=status_retain())
@@ -2368,6 +2382,17 @@ def _amd_pp_dpm_sclk(path):
     return None
 
 
+def extra_disks():
+    """(sensor key, path) for each used_space_paths entry; invalid ones are skipped."""
+    disks = []
+    for entry in getattr(config, "used_space_paths", []) or []:
+        if not isinstance(entry, dict) or not entry.get("path"):
+            print("Error: ignoring used_space_paths entry without a 'path':", entry)
+            continue
+        disks.append((_slugify(entry.get("name") or entry["path"]), entry["path"]))
+    return disks
+
+
 def collect_disk_details():
     """Free/total GiB for every monitored disk, keyed by sensor name:
     disk_free/disk_total for used_space_path, disk_free_<name>/disk_total_<name>
@@ -2375,8 +2400,8 @@ def collect_disk_details():
     disks = []
     if config.used_space:
         disks.append(("", config.used_space_path))
-    for entry in getattr(config, "used_space_paths", []) or []:
-        disks.append(("_" + _slugify(entry.get("name") or entry.get("path")), entry["path"]))
+    for slug, path in extra_disks():
+        disks.append(("_" + slug, path))
     details = {}
     for suffix, path in disks:
         free, total = check_disk_size(path)
@@ -2395,9 +2420,8 @@ def collect_monitored_values():
     if config.used_space:
         monitored_values["used_space"] = check_used_space(config.used_space_path)
     extra_space = {}
-    for entry in getattr(config, "used_space_paths", []) or []:
-        slug = _slugify(entry.get("name") or entry.get("path"))
-        extra_space[slug] = check_used_space(entry["path"])
+    for slug, path in extra_disks():
+        extra_space[slug] = check_used_space(path)
     if extra_space:
         monitored_values["used_space_paths"] = extra_space
     if getattr(config, "used_space_details", False):
@@ -2493,6 +2517,51 @@ def get_network_data():
     return round(data_sent, 2), round(data_received, 2)
 
 
+def run_cycle():
+    """Collect all enabled values once and send them."""
+    monitored_values = collect_monitored_values()
+
+    if hasattr(config, 'random_delay'):
+        time.sleep(config.random_delay)
+
+    if args.display:
+        print_measured_values(monitored_values)
+
+    # write some output to a file
+    if config.output_filename:
+        # the only options are "a" for append or "w" for (over)write
+        # check if one of this options is defined
+        if config.output_mode not in ["a", "w"]:
+            print("Error, output_type not known. Default w is set.")
+            config.output_type = "w"
+        try:
+            # open the text file
+            output_file = open(config.output_filename, config.output_mode)
+            # read what should be written into the textfile
+            # we need to define this is a function, otherwise the values are not updated and default values are taken
+            output_content = config.get_content_outputfile()
+            output_file.write(output_content)
+            output_file.close()
+        except Exception as e:
+            print("Error writing to output file:", e)
+
+    if args.hass_api:
+        if config.hass_host != "your_hass_host" and config.hass_token != "your_hass_token":
+            if not publish_to_hass_api(monitored_values) and not args.service:
+                sys.exit(1)
+        else:
+            print("Error: Home Assistant API host or token not configured.")
+            sys.exit(1) 
+    else:
+        if config.mqtt_host != "ip address or host":
+            if hasattr(config, 'group_messages') and config.group_messages:
+                bulk_publish_to_mqtt(monitored_values)
+            else:
+                publish_to_mqtt(monitored_values)
+        else:
+            pass
+
+
 def gather_and_send_info():
     while not stop_event.is_set():
         refresh_event.clear()
@@ -2501,47 +2570,12 @@ def gather_and_send_info():
             # resume_publishing() sets refresh_event once reconnected after resume.
             refresh_event.wait(1)
             continue
-        monitored_values = collect_monitored_values()
-
-        if hasattr(config, 'random_delay'):
-            time.sleep(config.random_delay)
-
-        if args.display:
-            print_measured_values(monitored_values)
-
-        # write some output to a file
-        if config.output_filename:
-            # the only options are "a" for append or "w" for (over)write
-            # check if one of this options is defined
-            if config.output_mode not in ["a", "w"]:
-                print("Error, output_type not known. Default w is set.")
-                config.output_type = "w"
-            try:
-                # open the text file
-                output_file = open(config.output_filename, config.output_mode)
-                # read what should be written into the textfile
-                # we need to define this is a function, otherwise the values are not updated and default values are taken
-                output_content = config.get_content_outputfile()
-                output_file.write(output_content)
-                output_file.close()
-            except Exception as e:
-                print("Error writing to output file:", e)
-
-        if args.hass_api:
-            if config.hass_host != "your_hass_host" and config.hass_token != "your_hass_token":
-                if not publish_to_hass_api(monitored_values) and not args.service:
-                    sys.exit(1)
-            else:
-                print("Error: Home Assistant API host or token not configured.")
-                sys.exit(1) 
-        else:
-            if config.mqtt_host != "ip address or host":
-                if hasattr(config, 'group_messages') and config.group_messages:
-                    bulk_publish_to_mqtt(monitored_values)
-                else:
-                    publish_to_mqtt(monitored_values)
-            else:
-                pass
+        try:
+            run_cycle()
+        except Exception:
+            if not args.service:
+                raise
+            log_exception("monitoring cycle failed, retrying at the next interval")
         if not args.service:
             break
         # Break the sleep into 1-second intervals and check stop_event after each interval
@@ -2554,12 +2588,17 @@ def gather_and_send_info():
 
 def update_status():
     while not stop_event.is_set():
-        git_update = check_git_update(script_dir)
-        # only run `sudo apt update` when the feature is enabled; otherwise it
-        # fires every update_check_interval and can trigger sudo mail to root
-        apt_updates = get_apt_updates() if config.apt_updates else None
-        update_refresh_event.clear()
-        publish_update_status_to_mqtt(git_update, apt_updates)
+        status = None
+        try:
+            git_update = check_git_update(script_dir)
+            # only run `sudo apt update` when the feature is enabled; otherwise it
+            # fires every update_check_interval and can trigger sudo mail to root
+            apt_updates = get_apt_updates() if config.apt_updates else None
+            status = (git_update, apt_updates)
+            update_refresh_event.clear()
+            publish_update_status_to_mqtt(*status)
+        except Exception:
+            log_exception("update check failed, retrying at the next interval")
         # Wait for the next check; resend the last result when Home Assistant restarts.
         next_check = time.monotonic() + config.update_check_interval
         while not stop_event.is_set():
@@ -2568,7 +2607,12 @@ def update_status():
                 break
             if update_refresh_event.wait(min(remaining, 1)):
                 update_refresh_event.clear()
-                publish_update_status_to_mqtt(git_update, apt_updates)
+                if status is None:
+                    continue
+                try:
+                    publish_update_status_to_mqtt(*status)
+                except Exception:
+                    log_exception("could not resend the update status")
 
 
 def uninstall_script():
@@ -2786,11 +2830,19 @@ def run_custom_script(script_path):
 
 
 def on_message(client, userdata, msg):
-    global exit_flag, thread1, thread2
+    # paho re-raises callback exceptions, which ends its network thread: no more
+    # commands until a restart, while the service still looks active.
+    try:
+        handle_message(client, msg)
+    except Exception:
+        log_exception("could not handle the message on {}".format(msg.topic))
+
+
+def handle_message(client, msg):
     if msg.topic == hass_status_topic():
         on_hass_status(msg)
         return
-    command = msg.payload.decode()
+    command = msg.payload.decode(errors="replace")
     print("Received message: ", command)
 
     # Map each command to the config flag that must be enabled for it to run,
@@ -2833,7 +2885,6 @@ def on_message(client, userdata, msg):
             print("Update completed. Stopping MQTT client loop...")
             client.loop_stop()  # Stop the MQTT client loop
             print("Setting exit flag...")
-            exit_flag = True
             stop_event.set()  # Signal the threads to stop
             if thread1 is not None:
                 thread1.join()  # Wait for thread1 to finish
@@ -3018,7 +3069,19 @@ def on_system_wake():
     fallback.start()
 
 
-exit_flag = False
+def wait_for_threads(threads):
+    """Block while the worker threads run. Exit with an error if one of them died, so
+    systemd (Restart=always) restarts the service instead of leaving it idle."""
+    while True:
+        time.sleep(1)
+        died = not all(thread.is_alive() for thread in threads)
+        # stop_event: the threads end on purpose after an update, update_and_exit() exits
+        if died and not stop_event.is_set():
+            print("Error: a worker thread has stopped, exiting so the service is restarted.",
+                  file=sys.stderr, flush=True)
+            sys.exit(1)
+
+
 thread1 = None
 thread2 = None
 client = None
@@ -3074,13 +3137,11 @@ if __name__ == '__main__':
                 thread2.start()
 
         try:
-            while True:
-                time.sleep(1)  # Check the exit flag every second
+            wait_for_threads([thread for thread in (thread1, thread2) if thread is not None])
         except KeyboardInterrupt:
             print(" Ctrl+C pressed. Setting exit flag...")
             if not args.hass_api:
                 client.loop_stop()
-            exit_flag = True
             stop_event.set()  # Signal the threads to stop
             sys.exit(0)  # Exit the script
     else:
